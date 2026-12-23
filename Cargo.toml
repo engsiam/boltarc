@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/boltarc-core", "crates/boltarc-cli"]
+exclude = ["src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Md. Shohrab Hossain / INFINISOFT TECHNOLOGY"]
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,17 @@
+[package]
+name = "boltarc-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage = "https://infinisoftech.com"
+repository = "https://github.com/engsiam/boltarc"
+description = "BoltArc command-line interface — compress, extract, list, test, bench"
+
+[[bin]]
+name = "boltarc"
+path = "src/main.rs"
+
+[dependencies]
+boltarc-core = { path = "../boltarc-core" }
+clap = { version = "4", features = ["derive"] }

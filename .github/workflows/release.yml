@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: Build & publish Windows release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build app and create GitHub Release (NSIS + MSI)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "BoltArc ${{ github.ref_name }}"
+          releaseBody: |
+            ⚡ **BoltArc ${{ github.ref_name }}** — a fast, free, open-source archive manager for Windows.
+
+            **Download:** `BoltArc_*_x64-setup.exe` (recommended) or the `.msi`.
+            The standalone `boltarc-cli-windows-x64.zip` contains the `boltarc.exe` command-line tool.
+
+            ZIP · TAR.ZST (multithreaded zstd) · TAR.GZ — compress, extract, browse, verify.
+            No ads, no nagware, MIT licensed.
+
+            By Md. Shohrab Hossain / INFINISOFT TECHNOLOGY — https://infinisoftech.com
+          releaseDraft: false
+          prerelease: false
+          args: --bundles nsis,msi
+
+      - name: Build CLI
+        run: cargo build --release -p boltarc-cli
+
+      - name: Package and upload CLI
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          Compress-Archive -Path target/release/boltarc.exe -DestinationPath boltarc-cli-windows-x64.zip
+          gh release upload "${{ github.ref_name }}" boltarc-cli-windows-x64.zip --clobber

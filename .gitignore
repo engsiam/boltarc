@@ -1,0 +1,22 @@
+# Rust
+target/
+src-tauri/target/
+src-tauri/gen/
+
+# Node / frontend
+node_modules/
+dist/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Local archives from manual testing
+*.zip
+*.tar
+*.tar.gz
+*.tar.zst
+!docs/*.png

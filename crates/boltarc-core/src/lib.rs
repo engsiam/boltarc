@@ -1,0 +1,1009 @@
+//! BoltArc core engine.
+//!
+//! Fast, safe archive creation, listing, extraction and integrity testing.
+//!
+//! Supported formats:
+//! - Create: ZIP (deflate, smart "store" for already-compressed media),
+//!   TAR.ZST (multithreaded zstd — the flagship fast format), TAR.GZ, TAR.
+//! - Open / list / extract / test: ZIP, TAR, TAR.GZ, TAR.ZST.
+//!
+//! Safety guarantees:
+//! - Path-traversal (zip-slip) entries are rejected before anything is written.
+//! - Symlink / hardlink entries in TAR archives are never created on disk.
+//! - Existing files are never overwritten unless explicitly allowed.
+//! - A configurable cap on total extracted size guards against zip bombs,
+//!   and extreme compression ratios surface as warnings.
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+const COPY_BUFFER: usize = 256 * 1024;
+/// Default zip-bomb guard: refuse to extract more than 100 GiB total.
+pub const DEFAULT_MAX_EXTRACT_BYTES: u64 = 100 * 1024 * 1024 * 1024;
+/// Warn when uncompressed size is more than this multiple of archive size.
+pub const RATIO_WARNING_THRESHOLD: f64 = 100.0;
+
+/// Extensions that are already compressed; storing them uncompressed inside a
+/// ZIP is dramatically faster and loses almost nothing in size.
+const STORE_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "mp4", "mkv", "mov", "avi", "webm", "mp3",
+    "aac", "flac", "ogg", "opus", "zip", "7z", "rar", "gz", "zst", "xz", "bz2", "docx", "xlsx",
+    "pptx", "epub", "jar", "apk", "woff", "woff2",
+];
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("I/O error: {0}")]
+    Io(#[from] io::Error),
+    #[error("ZIP error: {0}")]
+    Zip(#[from] zip::result::ZipError),
+    #[error("unsupported or unrecognized archive format: {0}")]
+    UnsupportedFormat(String),
+    #[error("input does not exist: {0}")]
+    InputMissing(PathBuf),
+    #[error("no input files given")]
+    NoInputs,
+    #[error("output already exists (pass overwrite to replace it): {0}")]
+    AlreadyExists(PathBuf),
+    #[error("refusing to extract unsafe path (path traversal): {0}")]
+    UnsafePath(String),
+    #[error("archive would extract {total} bytes, over the {limit} byte safety limit")]
+    ExtractTooLarge { total: u64, limit: u64 },
+    #[error("duplicate name in archive: {0} (rename one of the inputs)")]
+    DuplicateName(String),
+    #[error("operation cancelled")]
+    Cancelled,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    Zip,
+    TarZst,
+    TarGz,
+    Tar,
+}
+
+impl Format {
+    pub fn extension(&self) -> &'static str {
+        match self {
+            Format::Zip => "zip",
+            Format::TarZst => "tar.zst",
+            Format::TarGz => "tar.gz",
+            Format::Tar => "tar",
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        match self {
+            Format::Zip => "ZIP",
+            Format::TarZst => "TAR.ZST",
+            Format::TarGz => "TAR.GZ",
+            Format::Tar => "TAR",
+        }
+    }
+    /// Infer the format from a file name's extension, if recognizable.
+    pub fn from_path(path: &Path) -> Option<Format> {
+        let name = path.file_name()?.to_string_lossy().to_lowercase();
+        if name.ends_with(".tar.zst") || name.ends_with(".tzst") {
+            Some(Format::TarZst)
+        } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+            Some(Format::TarGz)
+        } else if name.ends_with(".zip") {
+            Some(Format::Zip)
+        } else if name.ends_with(".tar") {
+            Some(Format::Tar)
+        } else {
+            None
+        }
+    }
+}
+
+/// Detect an archive's format from its extension, falling back to magic bytes.
+pub fn detect_format(path: &Path) -> Result<Format> {
+    if let Some(f) = Format::from_path(path) {
+        return Ok(f);
+    }
+    let mut buf = [0u8; 6];
+    let mut file = File::open(path)?;
+    let n = file.read(&mut buf)?;
+    let magic = &buf[..n];
+    if magic.starts_with(b"PK\x03\x04") || magic.starts_with(b"PK\x05\x06") {
+        Ok(Format::Zip)
+    } else if magic.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
+        Ok(Format::TarZst)
+    } else if magic.starts_with(&[0x1f, 0x8b]) {
+        Ok(Format::TarGz)
+    } else {
+        Err(Error::UnsupportedFormat(path.display().to_string()))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Fast,
+    Balanced,
+    Max,
+}
+
+impl Level {
+    fn zip_level(&self) -> i64 {
+        match self {
+            Level::Fast => 1,
+            Level::Balanced => 6,
+            Level::Max => 9,
+        }
+    }
+    fn zstd_level(&self) -> i32 {
+        match self {
+            Level::Fast => 1,
+            Level::Balanced => 3,
+            Level::Max => 12,
+        }
+    }
+    fn gzip_level(&self) -> u32 {
+        match self {
+            Level::Fast => 1,
+            Level::Balanced => 6,
+            Level::Max => 9,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CompressOptions {
+    pub format: Format,
+    pub level: Level,
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExtractOptions {
+    pub overwrite: bool,
+    pub max_total_bytes: u64,
+}
+
+impl Default for ExtractOptions {
+    fn default() -> Self {
+        Self {
+            overwrite: false,
+            max_total_bytes: DEFAULT_MAX_EXTRACT_BYTES,
+        }
+    }
+}
+
+/// Cooperative cancellation for long operations.
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Progress {
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub current_file: String,
+    pub files_done: u64,
+    pub files_total: u64,
+    pub speed_bps: f64,
+    pub eta_secs: Option<f64>,
+}
+
+pub type ProgressFn<'a> = &'a (dyn Fn(&Progress) + Send + Sync);
+
+struct ProgressState {
+    bytes_done: u64,
+    bytes_total: u64,
+    current_file: String,
+    files_done: u64,
+    files_total: u64,
+    started: Instant,
+    last_reported: u64,
+}
+
+struct Reporter<'a> {
+    state: Mutex<ProgressState>,
+    callback: Option<ProgressFn<'a>>,
+}
+
+impl<'a> Reporter<'a> {
+    fn new(bytes_total: u64, files_total: u64, callback: Option<ProgressFn<'a>>) -> Self {
+        Self {
+            state: Mutex::new(ProgressState {
+                bytes_done: 0,
+                bytes_total,
+                current_file: String::new(),
+                files_done: 0,
+                files_total,
+                started: Instant::now(),
+                last_reported: 0,
+            }),
+            callback,
+        }
+    }
+    fn emit(&self, st: &ProgressState) {
+        if let Some(cb) = self.callback {
+            let elapsed = st.started.elapsed().as_secs_f64();
+            let speed = if elapsed > 0.05 {
+                st.bytes_done as f64 / elapsed
+            } else {
+                0.0
+            };
+            let eta = if speed > 0.0 && st.bytes_total > st.bytes_done {
+                Some((st.bytes_total - st.bytes_done) as f64 / speed)
+            } else {
+                None
+            };
+            cb(&Progress {
+                bytes_done: st.bytes_done,
+                bytes_total: st.bytes_total,
+                current_file: st.current_file.clone(),
+                files_done: st.files_done,
+                files_total: st.files_total,
+                speed_bps: speed,
+                eta_secs: eta,
+            });
+        }
+    }
+    fn set_file(&self, name: &str) {
+        let mut st = self.state.lock().unwrap();
+        st.current_file = name.to_string();
+        self.emit(&st);
+    }
+    fn add_bytes(&self, n: u64) {
+        let mut st = self.state.lock().unwrap();
+        st.bytes_done += n;
+        // Report at most every ~1 MiB to keep UI bridges cheap.
+        if st.bytes_done - st.last_reported >= 1024 * 1024 || st.bytes_done >= st.bytes_total {
+            st.last_reported = st.bytes_done;
+            self.emit(&st);
+        }
+    }
+    fn file_done(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.files_done += 1;
+        self.emit(&st);
+    }
+    fn finish(&self) {
+        let st = self.state.lock().unwrap();
+        self.emit(&st);
+    }
+}
+
+/// A `Read` wrapper that reports progress and honours cancellation.
+struct CountingReader<'a, R: Read> {
+    inner: R,
+    reporter: &'a Reporter<'a>,
+    cancel: &'a CancelToken,
+}
+
+impl<R: Read> Read for CountingReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+        }
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            self.reporter.add_bytes(n as u64);
+        }
+        Ok(n)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArchiveEntry {
+    pub name: String,
+    pub size: u64,
+    pub compressed_size: Option<u64>,
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArchiveInfo {
+    pub path: String,
+    pub format: Format,
+    pub entries: Vec<ArchiveEntry>,
+    pub total_size: u64,
+    pub archive_size: u64,
+    /// archive_size / total_size as a percentage (lower = smaller archive).
+    pub ratio_percent: Option<f64>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OpReport {
+    pub output_path: String,
+    pub files: u64,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub elapsed_ms: u64,
+    pub ratio_percent: Option<f64>,
+    pub skipped_links: u64,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TestReport {
+    pub ok: bool,
+    pub entries: u64,
+    pub bytes_checked: u64,
+    pub error: Option<String>,
+}
+
+struct Item {
+    source: PathBuf,
+    arc_name: String,
+    size: u64,
+    is_dir: bool,
+}
+
+fn arc_join(parts: &[String]) -> String {
+    parts.join("/")
+}
+
+/// Walk the inputs and build the list of entries to store.
+/// Directory inputs keep their folder name as the archive root; hidden files
+/// are included; symlinked files are stored by content, symlinked dirs are
+/// not followed (avoids cycles).
+fn collect_items(inputs: &[PathBuf]) -> Result<Vec<Item>> {
+    if inputs.is_empty() {
+        return Err(Error::NoInputs);
+    }
+    let mut items: Vec<Item> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut push = |item: Item, items: &mut Vec<Item>| -> Result<()> {
+        if !item.is_dir && !seen.insert(item.arc_name.clone()) {
+            return Err(Error::DuplicateName(item.arc_name));
+        }
+        items.push(item);
+        Ok(())
+    };
+    for input in inputs {
+        let meta = std::fs::metadata(input).map_err(|_| Error::InputMissing(input.clone()))?;
+        let root_name = input
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "archive".to_string());
+        if meta.is_dir() {
+            for entry in walkdir::WalkDir::new(input).follow_links(false) {
+                let entry = entry.map_err(io::Error::other)?;
+                let path = entry.path().to_path_buf();
+                let rel = path.strip_prefix(input).unwrap_or(&path);
+                let mut parts = vec![root_name.clone()];
+                for c in rel.components() {
+                    if let Component::Normal(os) = c {
+                        parts.push(os.to_string_lossy().to_string());
+                    }
+                }
+                let arc_name = arc_join(&parts);
+                let ft = entry.file_type();
+                if ft.is_dir() {
+                    push(
+                        Item {
+                            source: path,
+                            arc_name,
+                            size: 0,
+                            is_dir: true,
+                        },
+                        &mut items,
+                    )?;
+                } else if ft.is_file() {
+                    let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                    push(
+                        Item {
+                            source: path,
+                            arc_name,
+                            size,
+                            is_dir: false,
+                        },
+                        &mut items,
+                    )?;
+                } else if ft.is_symlink() {
+                    // Store the target's content for file symlinks; never
+                    // follow directory symlinks.
+                    if let Ok(target_meta) = std::fs::metadata(&path) {
+                        if target_meta.is_file() {
+                            push(
+                                Item {
+                                    source: path,
+                                    arc_name,
+                                    size: target_meta.len(),
+                                    is_dir: false,
+                                },
+                                &mut items,
+                            )?;
+                        }
+                    }
+                }
+            }
+        } else {
+            push(
+                Item {
+                    source: input.clone(),
+                    arc_name: root_name,
+                    size: meta.len(),
+                    is_dir: false,
+                },
+                &mut items,
+            )?;
+        }
+    }
+    Ok(items)
+}
+
+fn should_store(arc_name: &str) -> bool {
+    Path::new(arc_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| STORE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// Create an archive from files/folders. On cancellation or error the
+/// partial output file is removed.
+pub fn compress(
+    inputs: &[PathBuf],
+    output: &Path,
+    options: &CompressOptions,
+    progress: Option<ProgressFn>,
+    cancel: &CancelToken,
+) -> Result<OpReport> {
+    let started = Instant::now();
+    if output.exists() && !options.overwrite {
+        return Err(Error::AlreadyExists(output.to_path_buf()));
+    }
+    let items = collect_items(inputs)?;
+    let total_bytes: u64 = items.iter().map(|i| i.size).sum();
+    let file_count = items.iter().filter(|i| !i.is_dir).count() as u64;
+    if let Some(parent) = output.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let reporter = Reporter::new(total_bytes, file_count, progress);
+    let result = match options.format {
+        Format::Zip => compress_zip(&items, output, options, &reporter, cancel),
+        Format::TarZst | Format::TarGz | Format::Tar => {
+            compress_tar(&items, output, options, &reporter, cancel)
+        }
+    };
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(output);
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        return Err(e);
+    }
+    reporter.finish();
+    let bytes_out = std::fs::metadata(output).map(|m| m.len()).unwrap_or(0);
+    Ok(OpReport {
+        output_path: output.display().to_string(),
+        files: file_count,
+        bytes_in: total_bytes,
+        bytes_out,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        ratio_percent: ratio(bytes_out, total_bytes),
+        skipped_links: 0,
+        warnings: Vec::new(),
+    })
+}
+
+fn ratio(out: u64, input: u64) -> Option<f64> {
+    if input == 0 {
+        None
+    } else {
+        Some(out as f64 * 100.0 / input as f64)
+    }
+}
+
+fn compress_zip(
+    items: &[Item],
+    output: &Path,
+    options: &CompressOptions,
+    reporter: &Reporter,
+    cancel: &CancelToken,
+) -> Result<()> {
+    let file = File::create(output)?;
+    let buffered = io::BufWriter::with_capacity(COPY_BUFFER, file);
+    let mut writer = zip::ZipWriter::new(buffered);
+    let mut buf = vec![0u8; COPY_BUFFER];
+    for item in items {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if item.is_dir {
+            let opts = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+            writer.add_directory(format!("{}/", item.arc_name), opts)?;
+            continue;
+        }
+        reporter.set_file(&item.arc_name);
+        let method = if should_store(&item.arc_name) {
+            zip::CompressionMethod::Stored
+        } else {
+            zip::CompressionMethod::Deflated
+        };
+        let mut opts = zip::write::SimpleFileOptions::default()
+            .compression_method(method)
+            .unix_permissions(0o644)
+            .large_file(item.size > 0xFFFF_FF00);
+        if method == zip::CompressionMethod::Deflated {
+            opts = opts.compression_level(Some(options.level.zip_level()));
+        }
+        writer.start_file(&item.arc_name, opts)?;
+        let mut src = File::open(&item.source)?;
+        loop {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let n = src.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            writer.write_all(&buf[..n])?;
+            reporter.add_bytes(n as u64);
+        }
+        reporter.file_done();
+    }
+    writer.finish()?.flush()?;
+    Ok(())
+}
+
+fn compress_tar(
+    items: &[Item],
+    output: &Path,
+    options: &CompressOptions,
+    reporter: &Reporter,
+    cancel: &CancelToken,
+) -> Result<()> {
+    let file = File::create(output)?;
+    let buffered = io::BufWriter::with_capacity(COPY_BUFFER, file);
+    // Build the encoder stack for the chosen format.
+    enum Sink {
+        Zst(zstd::Encoder<'static, io::BufWriter<File>>),
+        Gz(flate2::write::GzEncoder<io::BufWriter<File>>),
+        Plain(io::BufWriter<File>),
+    }
+    impl Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            match self {
+                Sink::Zst(e) => e.write(buf),
+                Sink::Gz(e) => e.write(buf),
+                Sink::Plain(e) => e.write(buf),
+            }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            match self {
+                Sink::Zst(e) => e.flush(),
+                Sink::Gz(e) => e.flush(),
+                Sink::Plain(e) => e.flush(),
+            }
+        }
+    }
+    let sink = match options.format {
+        Format::TarZst => {
+            let mut encoder = zstd::Encoder::new(buffered, options.level.zstd_level())?;
+            // Multithreaded compression: the flagship speed feature.
+            let threads = std::thread::available_parallelism()
+                .map(|n| n.get() as u32)
+                .unwrap_or(4);
+            let _ = encoder.multithread(threads);
+            Sink::Zst(encoder)
+        }
+        Format::TarGz => Sink::Gz(flate2::write::GzEncoder::new(
+            buffered,
+            flate2::Compression::new(options.level.gzip_level()),
+        )),
+        _ => Sink::Plain(buffered),
+    };
+    let mut builder = tar::Builder::new(sink);
+    for item in items {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let mut header = tar::Header::new_gnu();
+        let mtime = std::fs::metadata(&item.source)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        header.set_mtime(mtime);
+        if item.is_dir {
+            header.set_entry_type(tar::EntryType::Directory);
+            header.set_size(0);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder.append_data(&mut header, &item.arc_name, io::empty())?;
+        } else {
+            reporter.set_file(&item.arc_name);
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_size(item.size);
+            header.set_mode(0o644);
+            header.set_cksum();
+            let src = File::open(&item.source)?;
+            let reader = CountingReader {
+                inner: io::BufReader::with_capacity(COPY_BUFFER, src),
+                reporter,
+                cancel,
+            };
+            builder.append_data(&mut header, &item.arc_name, reader)?;
+            reporter.file_done();
+        }
+    }
+    let sink = builder.into_inner()?;
+    match sink {
+        Sink::Zst(e) => {
+            e.finish()?.flush()?;
+        }
+        Sink::Gz(e) => {
+            e.finish()?.flush()?;
+        }
+        Sink::Plain(mut w) => w.flush()?,
+    }
+    Ok(())
+}
+
+fn open_tar_reader(path: &Path, format: Format) -> Result<Box<dyn Read>> {
+    let file = File::open(path)?;
+    let buffered = io::BufReader::with_capacity(COPY_BUFFER, file);
+    Ok(match format {
+        Format::TarZst => Box::new(zstd::Decoder::new(buffered)?),
+        Format::TarGz => Box::new(flate2::read::GzDecoder::new(buffered)),
+        _ => Box::new(buffered),
+    })
+}
+
+/// Validate an entry name from an archive and return the safe relative path.
+/// Rejects absolute paths, `..` components and Windows drive prefixes.
+fn safe_relative_path(name: &str) -> Result<PathBuf> {
+    let normalized = name.replace('\\', "/");
+    let mut out = PathBuf::new();
+    for part in normalized.split('/') {
+        match part {
+            "" | "." => continue,
+            ".." => return Err(Error::UnsafePath(name.to_string())),
+            p if p.len() == 2 && p.ends_with(':') => {
+                return Err(Error::UnsafePath(name.to_string()))
+            }
+            p => out.push(p),
+        }
+    }
+    if out.as_os_str().is_empty() && !name.ends_with('/') {
+        return Err(Error::UnsafePath(name.to_string()));
+    }
+    Ok(out)
+}
+
+fn ratio_warnings(total_size: u64, archive_size: u64) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if archive_size > 0 && total_size as f64 / archive_size as f64 > RATIO_WARNING_THRESHOLD {
+        warnings.push(format!(
+            "Extreme compression ratio ({:.0}:1). This can indicate a zip bomb — extract only if you trust the source.",
+            total_size as f64 / archive_size as f64
+        ));
+    }
+    warnings
+}
+
+/// List an archive's contents without extracting anything.
+pub fn list(path: &Path) -> Result<ArchiveInfo> {
+    let format = detect_format(path)?;
+    let archive_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let mut entries = Vec::new();
+    match format {
+        Format::Zip => {
+            let file = File::open(path)?;
+            let mut archive = zip::ZipArchive::new(file)?;
+            for i in 0..archive.len() {
+                let entry = archive.by_index(i)?;
+                entries.push(ArchiveEntry {
+                    name: entry.name().to_string(),
+                    size: entry.size(),
+                    compressed_size: Some(entry.compressed_size()),
+                    is_dir: entry.is_dir(),
+                });
+            }
+        }
+        _ => {
+            let reader = open_tar_reader(path, format)?;
+            let mut archive = tar::Archive::new(reader);
+            for entry in archive.entries()? {
+                let entry = entry?;
+                let name = entry.path()?.to_string_lossy().replace('\\', "/");
+                let is_dir = entry.header().entry_type().is_dir();
+                entries.push(ArchiveEntry {
+                    name,
+                    size: entry.header().size()?,
+                    compressed_size: None,
+                    is_dir,
+                });
+            }
+        }
+    }
+    let total_size: u64 = entries.iter().map(|e| e.size).sum();
+    Ok(ArchiveInfo {
+        path: path.display().to_string(),
+        format,
+        warnings: ratio_warnings(total_size, archive_size),
+        entries,
+        total_size,
+        archive_size,
+        ratio_percent: ratio(archive_size, total_size),
+    })
+}
+
+/// Extract an archive into `dest_dir`. Everything is validated first
+/// (traversal, overwrite, total-size cap) before any file is written.
+pub fn extract(
+    path: &Path,
+    dest_dir: &Path,
+    options: &ExtractOptions,
+    progress: Option<ProgressFn>,
+    cancel: &CancelToken,
+) -> Result<OpReport> {
+    let started = Instant::now();
+    let format = detect_format(path)?;
+    let archive_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let info = list(path)?;
+
+    // Pre-scan: validate every entry before writing a single byte.
+    let mut total: u64 = 0;
+    for entry in &info.entries {
+        let _ = safe_relative_path(&entry.name)?;
+        total = total.saturating_add(entry.size);
+    }
+    if total > options.max_total_bytes {
+        return Err(Error::ExtractTooLarge {
+            total,
+            limit: options.max_total_bytes,
+        });
+    }
+    if !options.overwrite {
+        for entry in &info.entries {
+            if entry.is_dir {
+                continue;
+            }
+            let dest = dest_dir.join(safe_relative_path(&entry.name)?);
+            if dest.exists() {
+                return Err(Error::AlreadyExists(dest));
+            }
+        }
+    }
+
+    std::fs::create_dir_all(dest_dir)?;
+    let file_count = info.entries.iter().filter(|e| !e.is_dir).count() as u64;
+    let reporter = Reporter::new(total, file_count, progress);
+    let mut skipped_links = 0u64;
+    let mut extracted_files = 0u64;
+
+    match format {
+        Format::Zip => {
+            let file = File::open(path)?;
+            let mut archive = zip::ZipArchive::new(file)?;
+            let mut buf = vec![0u8; COPY_BUFFER];
+            for i in 0..archive.len() {
+                if cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                let mut entry = archive.by_index(i)?;
+                let rel = safe_relative_path(entry.name())?;
+                let dest = dest_dir.join(&rel);
+                if entry.is_dir() {
+                    std::fs::create_dir_all(&dest)?;
+                    continue;
+                }
+                reporter.set_file(entry.name());
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let mut out = io::BufWriter::with_capacity(COPY_BUFFER, File::create(&dest)?);
+                loop {
+                    if cancel.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    let n = entry.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    out.write_all(&buf[..n])?;
+                    reporter.add_bytes(n as u64);
+                }
+                out.flush()?;
+                extracted_files += 1;
+                reporter.file_done();
+            }
+        }
+        _ => {
+            let reader = open_tar_reader(path, format)?;
+            let mut archive = tar::Archive::new(reader);
+            let mut buf = vec![0u8; COPY_BUFFER];
+            for entry in archive.entries()? {
+                if cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                let mut entry = entry?;
+                let name = entry.path()?.to_string_lossy().replace('\\', "/");
+                let entry_type = entry.header().entry_type();
+                if entry_type.is_symlink() || entry_type.is_hard_link() {
+                    // Never create links from an archive: classic escape hatch.
+                    skipped_links += 1;
+                    continue;
+                }
+                let rel = safe_relative_path(&name)?;
+                let dest = dest_dir.join(&rel);
+                if entry_type.is_dir() {
+                    std::fs::create_dir_all(&dest)?;
+                    continue;
+                }
+                if !entry_type.is_file() {
+                    continue;
+                }
+                reporter.set_file(&name);
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let mut out = io::BufWriter::with_capacity(COPY_BUFFER, File::create(&dest)?);
+                loop {
+                    if cancel.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    let n = entry.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    out.write_all(&buf[..n])?;
+                    reporter.add_bytes(n as u64);
+                }
+                out.flush()?;
+                extracted_files += 1;
+                reporter.file_done();
+            }
+        }
+    }
+    reporter.finish();
+    Ok(OpReport {
+        output_path: dest_dir.display().to_string(),
+        files: extracted_files,
+        bytes_in: archive_size,
+        bytes_out: total,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        ratio_percent: ratio(archive_size, total),
+        skipped_links,
+        warnings: info.warnings,
+    })
+}
+
+/// Verify archive integrity by reading every entry end-to-end
+/// (ZIP CRCs are validated by the reader).
+pub fn test(path: &Path) -> Result<TestReport> {
+    let format = detect_format(path)?;
+    let mut entries = 0u64;
+    let mut bytes = 0u64;
+    let mut buf = vec![0u8; COPY_BUFFER];
+    let check = |result: io::Result<u64>| -> std::result::Result<u64, String> {
+        result.map_err(|e| e.to_string())
+    };
+    let outcome: std::result::Result<(), String> = (|| {
+        match format {
+            Format::Zip => {
+                let file = File::open(path).map_err(|e| e.to_string())?;
+                let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+                for i in 0..archive.len() {
+                    let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+                    if entry.is_dir() {
+                        continue;
+                    }
+                    let mut read_total = 0u64;
+                    loop {
+                        let n = check(entry.read(&mut buf).map(|n| n as u64))?;
+                        if n == 0 {
+                            break;
+                        }
+                        read_total += n;
+                    }
+                    if read_total != entry.size() {
+                        return Err(format!(
+                            "size mismatch in {}: expected {}, read {}",
+                            entry.name(),
+                            entry.size(),
+                            read_total
+                        ));
+                    }
+                    entries += 1;
+                    bytes += read_total;
+                }
+            }
+            _ => {
+                let reader = open_tar_reader(path, format).map_err(|e| e.to_string())?;
+                let mut archive = tar::Archive::new(reader);
+                let iter = archive.entries().map_err(|e| e.to_string())?;
+                for entry in iter {
+                    let mut entry = entry.map_err(|e| e.to_string())?;
+                    if !entry.header().entry_type().is_file() {
+                        continue;
+                    }
+                    let expected = entry.header().size().map_err(|e| e.to_string())?;
+                    let mut read_total = 0u64;
+                    loop {
+                        let n = check(entry.read(&mut buf).map(|n| n as u64))?;
+                        if n == 0 {
+                            break;
+                        }
+                        read_total += n;
+                    }
+                    if read_total != expected {
+                        return Err(format!(
+                            "size mismatch: expected {expected}, read {read_total}"
+                        ));
+                    }
+                    entries += 1;
+                    bytes += read_total;
+                }
+            }
+        }
+        Ok(())
+    })();
+    Ok(match outcome {
+        Ok(()) => TestReport {
+            ok: true,
+            entries,
+            bytes_checked: bytes,
+            error: None,
+        },
+        Err(message) => TestReport {
+            ok: false,
+            entries,
+            bytes_checked: bytes,
+            error: Some(message),
+        },
+    })
+}
+
+/// SHA-256 of a file, hex-encoded. Streamed, so huge archives are fine.
+pub fn sha256_file(path: &Path) -> Result<String> {
+    let mut file = io::BufReader::with_capacity(COPY_BUFFER, File::open(path)?);
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; COPY_BUFFER];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Human-friendly byte size, e.g. `12.4 MB`.
+pub fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
