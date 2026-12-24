@@ -66,7 +66,8 @@ for i, (key, label, arg, ph) in enumerate(VERBS):
     k = rf"Software\Classes\{key}"
     out.append(f'      <Component Id="BoltArcCtx{i}" Guid="{guid(i)}">')
     out.append(f'        <RegistryKey Root="HKCU" Key="{esc(k)}">')
-    out.append(f'          <RegistryValue Type="string" Value="{esc(label)}" KeyPath="yes" />')
+    # WiX/MSI database codepage 1252 cannot encode ⚡ — MSI labels are plain.
+    out.append(f'          <RegistryValue Type="string" Value="{esc(label.replace("⚡ ", ""))}" KeyPath="yes" />')
     out.append(r'          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />')
     out.append('          <RegistryKey Key="command">')
     out.append(rf'            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; {arg} &quot;{ph}&quot;" />')
