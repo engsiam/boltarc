@@ -185,6 +185,17 @@ const en = {
   appearance: "APPEARANCE",
   light: "Light",
   dark: "Dark",
+  updates: "UPDATES",
+  autoUpdate: "Automatic updates",
+  autoUpdateDesc: "BoltArc checks GitHub Releases on launch. Updates are signature-verified before installing.",
+  checkUpdates: "Check for updates",
+  updateChecking: "Checking…",
+  installUpdate: "Install v{v} & restart",
+  updateAvailable: "BoltArc v{v} is available.",
+  updateCurrent: "You are on the latest version.",
+  updateInstalling: "Downloading and installing update…",
+  updateError: "Could not check for updates. Check your connection and try again.",
+  updateIdle: "Updates come from github.com/engsiam/boltarc releases.",
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -372,6 +383,17 @@ const bn: Record<StringKey, string> = {
   appearance: "চেহারা",
   light: "হালকা",
   dark: "গাঢ়",
+  updates: "আপডেট",
+  autoUpdate: "অটোমেটিক আপডেট",
+  autoUpdateDesc: "BoltArc চালু হলেই GitHub Releases চেক করে। ইনস্টলের আগে আপডেটের সিগনেচার যাচাই হয়।",
+  checkUpdates: "আপডেট চেক করুন",
+  updateChecking: "চেক হচ্ছে…",
+  installUpdate: "v{v} ইনস্টল করে রিস্টার্ট",
+  updateAvailable: "BoltArc v{v} এসেছে।",
+  updateCurrent: "আপনি সর্বশেষ ভার্সনেই আছেন।",
+  updateInstalling: "আপডেট ডাউনলোড ও ইনস্টল হচ্ছে…",
+  updateError: "আপডেট চেক করা যায়নি। ইন্টারনেট চেক করে আবার চেষ্টা করুন।",
+  updateIdle: "আপডেট আসে github.com/engsiam/boltarc রিলিজ থেকে।",
 };
 
 export function t(

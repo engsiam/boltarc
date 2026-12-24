@@ -1,0 +1,23 @@
+{
+  "bundle": {
+    "resources": {
+      "shell-payload/boltarc_shell.dll": "boltarc_shell.dll",
+      "shell-payload/BoltArc-shell.msix": "BoltArc-shell.msix",
+      "shell-payload/BoltArc.cer": "BoltArc.cer"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "nsis/hooks.nsh"
+      },
+      "wix": {
+        "fragmentPaths": [
+          "wix/context-menu.wxs"
+        ],
+        "componentGroupRefs": [
+          "BoltArcContextMenu"
+        ]
+      }
+    }
+  }
+}

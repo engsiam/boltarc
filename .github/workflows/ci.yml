@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -26,10 +26,14 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
-      # Tauri shell unit tests (launch args, context-menu registry plan).
-      # Windows-only: the Linux runner has no GTK/WebKit system libs.
-      - name: App shell tests (Windows)
-        if: matrix.os == 'windows-latest'
+      - name: Install Linux system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev liblzma-dev
+
+      # Tauri shell unit tests on every OS (v0.6.0 cross-platform).
+      - name: App shell tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
       # Windows 11 first-level menu: build the IExplorerCommand DLL,

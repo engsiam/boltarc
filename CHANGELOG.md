@@ -4,6 +4,28 @@ All notable changes to BoltArc are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] — 2026-12-25
+
+### Added
+- **macOS and Linux builds** — DMG (Apple Silicon + Intel), AppImage
+  and .deb, plus per-platform CLI downloads. Core features (compress,
+  extract, browse, preview, password ZIP, split, search) work on all
+  three OSes; Explorer right-click integration remains Windows-only,
+  macOS builds are unsigned (right-click → Open on first launch).
+- **Auto-update** — BoltArc checks GitHub Releases on launch and
+  installs signature-verified updates in-app (About → Check for
+  updates). Updater artifacts are signed in CI; the private key lives
+  only as a GitHub Actions secret.
+- **Windows 11 first menu auto-enables on install** (NSIS + MSI,
+  best effort) — no more About click after installing/updating. The
+  About toggle remains as repair/disable.
+- **Code signing prepared (honest status: not signed yet)** —
+  SignPath Foundation free open-source signing: application answers,
+  code signing policy and a gated CI signing job are in the repo
+  (docs/CODE-SIGNING.md). Until approval, SmartScreen may warn
+  (More info → Run anyway). Azure Artifact Signing was evaluated and
+  is not available to individual developers in Bangladesh.
+
 ## [0.5.2] — 2026-12-24
 
 ### Changed

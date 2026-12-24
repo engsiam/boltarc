@@ -9,6 +9,8 @@
   "description": "BoltArc \u2014 a fast, free, open-source archive manager for Windows. By Md. Shohrab Hossain / INFINISOFT TECHNOLOGY",
   "devDependencies": {
     "@tauri-apps/cli": "^2",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^4",
@@ -24,5 +26,5 @@
     "tauri": "tauri"
   },
   "type": "module",
-  "version": "0.5.2"
+  "version": "0.6.0"
 }

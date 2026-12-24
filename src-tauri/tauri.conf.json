@@ -32,6 +32,7 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.icns",
       "icons/icon.ico"
     ],
     "longDescription": "BoltArc compresses, extracts, browses and verifies archives at full speed. Multithreaded zstd, smart store-for-media ZIP, zip-slip and zip-bomb protection, SHA-256 checksums, and a companion CLI. Free and open source (MIT) by Md. Shohrab Hossain / INFINISOFT TECHNOLOGY.",
@@ -39,29 +40,54 @@
     "shortDescription": "Fast, free, open-source archive manager. ZIP, TAR.ZST and more \u2014 no ads, no nagware.",
     "targets": [
       "nsis",
-      "msi"
+      "msi",
+      "dmg",
+      "app",
+      "appimage",
+      "deb"
     ],
-    "windows": {
-      "nsis": {
-        "installMode": "currentUser",
-        "installerHooks": "nsis/hooks.nsh"
-      },
-      "wix": {
-        "fragmentPaths": [
-          "wix/context-menu.wxs"
+    "createUpdaterArtifacts": true,
+    "fileAssociations": [
+      {
+        "ext": [
+          "zip",
+          "tar",
+          "tgz",
+          "gz",
+          "zst",
+          "7z",
+          "rar"
         ],
-        "componentGroupRefs": [
-          "BoltArcContextMenu"
-        ]
+        "name": "BoltArc Archive",
+        "description": "Archive file opened with BoltArc",
+        "role": "Viewer",
+        "mimeType": "application/zip"
       }
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
     },
-    "resources": {
-      "shell-payload/boltarc_shell.dll": "boltarc_shell.dll",
-      "shell-payload/BoltArc-shell.msix": "BoltArc-shell.msix",
-      "shell-payload/BoltArc.cer": "BoltArc.cer"
+    "linux": {
+      "deb": {
+        "depends": []
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
     }
   },
   "identifier": "com.infinisoftech.boltarc",
   "productName": "BoltArc",
-  "version": "0.5.2"
+  "version": "0.6.0",
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZDMkI5RUM1Q0Q4MjgzMUIKUldRYmc0TE54WjRyL0gxQnZOTS9QbFpkM3N6MTQ3STJTTktNVGQ1TzZRVFhjMHpuSlhEWm54MGMK",
+      "endpoints": [
+        "https://github.com/engsiam/boltarc/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
 }

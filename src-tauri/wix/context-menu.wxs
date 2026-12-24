@@ -351,5 +351,12 @@
       <ComponentRef Id="BoltArcCtx28" />
       <ComponentRef Id="BoltArcAssoc" />
     </ComponentGroup>
+
+    <!-- v0.6.0: auto-enable Win11 first menu after MSI install (best effort) -->
+    <CustomAction Id="BoltArcWin11Menu" Directory="INSTALLDIR" Execute="immediate" Return="ignore"
+      ExeCommand="powershell -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;try { Import-Certificate -FilePath '[INSTALLDIR]BoltArc.cer' -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null; Get-AppxPackage -Name INFINISOFT.BoltArc.Shell | Remove-AppxPackage -ErrorAction SilentlyContinue; Add-AppxPackage -Path '[INSTALLDIR]BoltArc-shell.msix' -ExternalLocation '[INSTALLDIR]' -ForceApplicationShutdown } catch { }&quot;" />
+    <InstallExecuteSequence>
+      <Custom Action="BoltArcWin11Menu" After="InstallFinalize">NOT REMOVE</Custom>
+    </InstallExecuteSequence>
   </Fragment>
 </Wix>

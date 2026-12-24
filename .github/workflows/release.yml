@@ -8,77 +8,143 @@ permissions:
   contents: write
 
 jobs:
-  release-windows:
-    name: Build & publish Windows release
-    runs-on: windows-latest
+  release:
+    name: Build & publish (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            args: --bundles nsis,msi
+            cli: boltarc-cli-windows-x64.zip
+          - name: macOS (Apple Silicon)
+            os: macos-latest
+            args: --target aarch64-apple-darwin --bundles dmg,app
+            cli: boltarc-cli-macos-arm64.tar.gz
+          - name: macOS (Intel)
+            os: macos-13
+            args: --target x86_64-apple-darwin --bundles dmg,app
+            cli: boltarc-cli-macos-x64.tar.gz
+          - name: Linux
+            os: ubuntu-22.04
+            args: --bundles appimage,deb
+            cli: boltarc-cli-linux-x64.tar.gz
     steps:
       - uses: actions/checkout@v4
-
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
-
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             . -> target
             src-tauri -> target
-
+      - name: Install Linux system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev liblzma-dev
       - name: Install frontend dependencies
         run: npm ci
-
-      # Windows 11 first-level right-click menu payload: builds
-      # boltarc_shell.dll, packs + signs the sparse identity package
-      # (self-signed cert generated here in CI, private key never
-      # committed) into src-tauri/shell-payload, replacing the committed
-      # placeholders so the installers bundle the real files.
+      # Windows 11 first-menu payload (Windows only). NSIS/MSI auto-register
+      # it on install (v0.6.0); About toggle is repair/disable.
       - name: Build Windows 11 shell menu payload
+        if: matrix.os == 'windows-latest'
         shell: pwsh
         run: ./scripts/build-shell-package.ps1
-
-      - name: Build app and create GitHub Release (NSIS + MSI)
+      - name: Build app and create GitHub Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "BoltArc ${{ github.ref_name }}"
           releaseBody: |
-            ⚡ **BoltArc ${{ github.ref_name }}** — a fast, free, open-source archive manager for Windows.
+            ⚡ **BoltArc ${{ github.ref_name }}** — a fast, free, open-source archive manager for **Windows, macOS and Linux**.
 
-            **Download:** `BoltArc_*_x64-setup.exe` (recommended) or the `.msi`.
-            The standalone `boltarc-cli-windows-x64.zip` contains the `boltarc.exe` command-line tool.
+            **Download:**
+            - Windows: `BoltArc_*_x64-setup.exe` (recommended) or `.msi` — the Windows 11 first right-click menu now enables itself on install.
+            - macOS: `.dmg` (Apple Silicon or Intel). Unsigned build: first launch right-click the app → Open.
+            - Linux: `.AppImage` or `.deb`.
+            - CLI: `boltarc-cli-*` for your platform.
 
-            ZIP · TAR.ZST (multithreaded zstd) · TAR.GZ — compress, extract, browse, verify.
-            Right-click any file or folder in Explorer: “⚡ Compress with BoltArc”.
-            Windows 11 FIRST menu: install, open BoltArc → About →
-            “Enable Windows 11 right-click menu” (one click; trusts the bundled
-            INFINISOFT certificate for your user, no admin). Archives get a
-            “BoltArc” submenu. See CHANGELOG for what's new.
+            ZIP · TAR.ZST (multithreaded zstd) · TAR.GZ · 7Z/RAR extract — compress, extract, browse, preview, password ZIP, split archives, search inside archives.
+            Auto-update built in (signature-verified, from GitHub Releases).
             No ads, no nagware, MIT licensed.
+
+            Windows SmartScreen note: the installer is not yet Authenticode-signed (SignPath Foundation application prepared — see docs/CODE-SIGNING.md). If SmartScreen appears: More info → Run anyway.
 
             By Md. Shohrab Hossain / INFINISOFT TECHNOLOGY — https://infinisoftech.com
           releaseDraft: false
           prerelease: false
-          args: --bundles nsis,msi
-
+          includeUpdaterJson: true
+          args: ${{ matrix.args }}
       - name: Build CLI
         run: cargo build --release -p boltarc-cli
-
-      - name: Package and upload CLI
+      - name: Package and upload CLI (Windows)
+        if: matrix.os == 'windows-latest'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          Compress-Archive -Path target/release/boltarc.exe -DestinationPath boltarc-cli-windows-x64.zip
-          gh release upload "${{ github.ref_name }}" boltarc-cli-windows-x64.zip --clobber
-          # Windows 11 menu payload also as standalone downloads (the
-          # installer already bundles them; these are for manual setup
-          # with scripts/install-win11-menu.ps1).
+          Compress-Archive -Path target/release/boltarc.exe -DestinationPath ${{ matrix.cli }}
+          gh release upload "${{ github.ref_name }}" ${{ matrix.cli }} --clobber
           gh release upload "${{ github.ref_name }}" src-tauri/shell-payload/BoltArc-shell.msix src-tauri/shell-payload/BoltArc.cer scripts/install-win11-menu.ps1 --clobber
+      - name: Package and upload CLI (macOS/Linux)
+        if: matrix.os != 'windows-latest'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tar -czf ${{ matrix.cli }} -C target/release boltarc
+          gh release upload "${{ github.ref_name }}" ${{ matrix.cli }} --clobber
+
+  # Free Authenticode signing via SignPath Foundation (open source).
+  # Gated: runs only after Shohrab's application is approved and
+  # SIGNPATH_* are configured (docs/CODE-SIGNING.md). Until then
+  # Windows installers ship unsigned — never claim signed.
+  sign-windows:
+    name: Sign Windows installers (SignPath)
+    needs: release
+    if: vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Windows installers from release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          mkdir unsigned
+          gh release download "${{ github.ref_name }}" -p "*setup.exe" -p "*.msi" -D unsigned
+      - name: Upload unsigned artifact for SignPath
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: boltarc-windows-unsigned
+          path: unsigned/*
+      - name: Submit signing request to SignPath
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: boltarc
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: windows-installers
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+      - name: Replace release installers with signed ones
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          Get-ChildItem signed -File | ForEach-Object { gh release upload "${{ github.ref_name }}" $_.FullName --clobber }

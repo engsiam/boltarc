@@ -106,6 +106,11 @@
   WriteRegStr HKCU "Software\Classes\.7z\OpenWithProgids" "BoltArc.Archive" ""
   WriteRegStr HKCU "Software\Classes\.rar" "" "BoltArc.Archive"
   WriteRegStr HKCU "Software\Classes\.rar\OpenWithProgids" "BoltArc.Archive" ""
+
+  ; v0.6.0: auto-enable Windows 11 FIRST right-click menu (best effort).
+  ; Trusts bundled cert for current user + registers sparse package.
+  ; Failure never fails install; About toggle remains repair/disable.
+  nsExec::ExecToLog 'powershell -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "try { Import-Certificate -FilePath \"$INSTDIR\BoltArc.cer\" -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null; Get-AppxPackage -Name INFINISOFT.BoltArc.Shell | Remove-AppxPackage -ErrorAction SilentlyContinue; Add-AppxPackage -Path \"$INSTDIR\BoltArc-shell.msix\" -ExternalLocation \"$INSTDIR\" -ForceApplicationShutdown } catch { }"'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 !macroend
 

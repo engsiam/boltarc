@@ -5,10 +5,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
+import { check } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { t, type Lang, type StringKey } from "./i18n";
 
 const isTauri = "__TAURI_INTERNALS__" in window;
-const VERSION = "0.5.2";
+const VERSION = "0.6.0";
 
 type View = "compress" | "extract" | "browse" | "search" | "history" | "about";
 type Format = "zip" | "tar.zst" | "tar.gz";
@@ -270,6 +272,8 @@ export default function App() {
   const [win11Menu, setWin11Menu] = useState<Win11MenuStatus | null>(null);
   const [win11Busy, setWin11Busy] = useState(false);
   const [win11Error, setWin11Error] = useState<string | null>(null);
+  const [updateState, setUpdateState] = useState<"idle"|"checking"|"available"|"installing"|"current"|"error">("idle");
+  const [updateVersion, setUpdateVersion] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
   const showToast = useCallback((msg: string) => {
@@ -277,6 +281,42 @@ export default function App() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 5600);
   }, []);
+
+  const checkForUpdates = useCallback(async (silent = false) => {
+    if (!isTauri) return;
+    setUpdateState("checking");
+    try {
+      const update = await check();
+      if (update) {
+        setUpdateVersion(update.version);
+        setUpdateState("available");
+        if (!silent) showToast(tr("updateAvailable", { v: update.version }));
+      } else {
+        setUpdateState("current");
+        if (!silent) showToast(tr("updateCurrent"));
+      }
+    } catch {
+      setUpdateState("error");
+      if (!silent) showToast(tr("updateError"));
+    }
+  }, [showToast, tr]);
+
+  const installUpdate = useCallback(async () => {
+    if (!isTauri) return;
+    setUpdateState("installing");
+    try {
+      const update = await check();
+      if (!update) { setUpdateState("current"); return; }
+      await update.downloadAndInstall();
+      await relaunch();
+    } catch {
+      setUpdateState("error");
+      showToast(tr("updateError"));
+    }
+  }, [showToast, tr]);
+
+  // Auto-check once on launch (silent unless an update exists).
+  useEffect(() => { void checkForUpdates(true); }, [checkForUpdates]);
 
   const desktopOnly = useCallback(() => {
     showToast(tr("desktopOnly"));
@@ -1623,6 +1663,27 @@ export default function App() {
                   </p>
                 )}
                 <p className="copyright">{tr("defaultAppHint")}</p>
+              </div>
+              <div className="card credit-card">
+                <label>{tr("updates")}</label>
+                <strong className="credit-name">{tr("autoUpdate")}</strong>
+                <span>{tr("autoUpdateDesc")}</span>
+                <div className="credit-links">
+                  <button className="btn btn-dark" disabled={!isTauri || updateState === "checking" || updateState === "installing"} onClick={() => void checkForUpdates(false)}>
+                    {updateState === "checking" ? tr("updateChecking") : tr("checkUpdates")}
+                  </button>
+                  {updateState === "available" && updateVersion && (
+                    <button className="btn btn-amber" onClick={() => void installUpdate()}>
+                      {tr("installUpdate", { v: updateVersion })}
+                    </button>
+                  )}
+                </div>
+                <p className="copyright">
+                  {updateState === "current" ? tr("updateCurrent")
+                    : updateState === "available" && updateVersion ? tr("updateAvailable", { v: updateVersion })
+                    : updateState === "installing" ? tr("updateInstalling")
+                    : updateState === "error" ? tr("updateError") : tr("updateIdle")}
+                </p>
               </div>
               <div className="card credit-card">
                 <label>{tr("createdBy")}</label>

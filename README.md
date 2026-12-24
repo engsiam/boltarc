@@ -4,7 +4,7 @@
 
 # BoltArc ⚡
 
-### A fast, free, open-source archive manager for Windows.
+### A fast, free, open-source archive manager for Windows, macOS and Linux.
 
 **ZIP · TAR.ZST · TAR.GZ — compress, extract, browse, verify.**
 No ads. No nagware. No “please buy” popups. MIT licensed, forever free.
@@ -14,9 +14,11 @@ No ads. No nagware. No “please buy” popups. MIT licensed, forever free.
 [![License: MIT](https://img.shields.io/badge/license-MIT-amber.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 
-[**⬇ Download for Windows**](https://github.com/engsiam/boltarc/releases/latest) ·
+[**⬇ Download**](https://github.com/engsiam/boltarc/releases/latest) · Windows · macOS · Linux ·
 [Report a bug](https://github.com/engsiam/boltarc/issues/new?template=bug_report.md) ·
 [Contribute](CONTRIBUTING.md)
+
+<img src="docs/demo.gif" width="860" alt="BoltArc demo: right-click, one click, ZIP created" />
 
 <img src="docs/screenshot.png" width="860" alt="BoltArc compress view (light)" />
 
@@ -50,18 +52,32 @@ opposite:
 
 | File | What it is |
 | --- | --- |
-| `BoltArc_*_x64-setup.exe` | **Recommended.** Per-user installer, no admin rights needed. |
-| `BoltArc_*_x64_en-US.msi` | MSI installer for managed/enterprise deployment. |
-| `boltarc-cli-windows-x64.zip` | Standalone `boltarc.exe` command-line tool. |
-| `BoltArc-shell.msix` + `BoltArc.cer` | Windows 11 first-menu identity package + its public certificate (already bundled in the installer; standalone copies for manual setup). |
+| File | What it is |
+| --- | --- |
+| `BoltArc_*_x64-setup.exe` | **Windows, recommended.** Per-user installer, no admin. Windows 11 first right-click menu enables itself on install. |
+| `BoltArc_*_x64_en-US.msi` | Windows MSI for managed/enterprise deployment (also auto-enables the Win11 menu, best effort). |
+| `BoltArc_*_aarch64.dmg` / `BoltArc_*_x64.dmg` | **macOS** (Apple Silicon / Intel). Unsigned: first launch right-click the app → Open. |
+| `BoltArc_*_amd64.AppImage` / `BoltArc_*_amd64.deb` | **Linux.** |
+| `boltarc-cli-*` | Standalone `boltarc` command-line tool for your platform. |
+| `BoltArc-shell.msix` + `BoltArc.cer` | Windows 11 first-menu identity package + public certificate (bundled in the installer; standalone copies for manual setup). |
 
 Get them from the [latest release](https://github.com/engsiam/boltarc/releases/latest).
-Requires Windows 10/11 (64-bit) with WebView2 (preinstalled on Windows 11
-and current Windows 10).
+Windows 10/11 (64-bit, WebView2 preinstalled on Windows 11), macOS 11+,
+or a current Linux desktop.
 
-> **Windows 11 FIRST right-click menu (v0.5.0+):** install BoltArc, open
-> it, go to **About → "Enable Windows 11 right-click menu"**. One click —
-> no admin — and the **"BoltArc" submenu** (with the BoltArc icon) sits
+**Auto-update:** BoltArc checks GitHub Releases on launch and offers
+signature-verified updates in-app (About → Check for updates).
+
+> **SmartScreen (honest):** Windows installers are not yet
+> Authenticode-signed, so SmartScreen may warn on first install
+> (More info → Run anyway). Free signing via the SignPath Foundation
+> is prepared — see [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md).
+> Code signing policy: only CI-built tagged-release artifacts are
+> submitted for signing; locally built binaries are never signed.
+
+> **Windows 11 FIRST right-click menu:** since v0.6.0 the installer
+> enables it automatically — just install and right-click. The
+> **"BoltArc" submenu** (with the BoltArc icon) sits
 > directly in the first right-click menu, no "Show more options" step.
 > For files & folders: **⚡ Compress to ZIP here** and **Compress to
 > TAR.ZST here** create the archive right there in one click — no
@@ -69,8 +85,9 @@ and current Windows 10).
 > overwriting — plus **Compress with BoltArc…** to open the app with
 > options. Archives get Extract Here / Extract to new folder / Open
 > with BoltArc. Selecting many files makes ONE archive with all of
-> them. (After each update, re-click About → Enable once for the new
-> signed package.)
+> them. About → "Enable Windows 11 right-click menu" remains as a
+> repair/disable toggle if registration ever fails (e.g. sideloading
+> policy); install itself never fails because of it.
 >
 > How it works, honestly: Windows 11 only allows first-menu entries from
 > apps with package identity, so enabling trusts the bundled

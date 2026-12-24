@@ -13,7 +13,9 @@
     "dialog:default",
     "dialog:allow-open",
     "dialog:allow-save",
-    "drag:default"
+    "drag:default",
+    "updater:default",
+    "process:default"
   ],
   "windows": [
     "main"
