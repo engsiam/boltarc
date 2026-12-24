@@ -18,7 +18,11 @@ No ads. No nagware. No “please buy” popups. MIT licensed, forever free.
 [Report a bug](https://github.com/engsiam/boltarc/issues/new?template=bug_report.md) ·
 [Contribute](CONTRIBUTING.md)
 
-<img src="docs/screenshot.png" width="860" alt="BoltArc compress view" />
+<img src="docs/screenshot.png" width="860" alt="BoltArc compress view (light)" />
+
+<img src="docs/screenshot-dark-bn.png" width="860" alt="BoltArc dark theme with Bengali UI" />
+
+*Light theme (English) and dark theme (বাংলা) — toggles in the title bar.*
 
 </div>
 
@@ -54,6 +58,13 @@ Get them from the [latest release](https://github.com/engsiam/boltarc/releases/l
 Requires Windows 10/11 (64-bit) with WebView2 (preinstalled on Windows 11
 and current Windows 10).
 
+> **Windows 11 right-click menu:** BoltArc entries live under
+> **"Show more options"** (or Shift+F10). First-level menu entries need a
+> signed sparse MSIX package with package identity, which would break the
+> simple per-user installer — so the classic menu is a deliberate choice
+> for now, not an oversight. Installing over an older version keeps your
+> settings; the menu can be toggled anytime in About.
+
 ## Features
 
 - **Compress** files & folders (drag-and-drop) to ZIP, TAR.ZST or TAR.GZ
@@ -76,6 +87,8 @@ and current Windows 10).
   extract, drag files straight out to Explorer, and preview images,
   text/code and PDF without extracting.
 - **Dark theme + বাংলা UI** — toggles in the title bar, remembered.
+- **Smart hints** — media-heavy selections get a Fast + ZIP suggestion;
+  duplicate files in a selection are flagged before compressing.
 - **Unicode done right** — Bengali, emoji and accented filenames,
   hidden files, nested folders and empty files all round-trip losslessly.
 - **CLI included** for scripts and power users (below).

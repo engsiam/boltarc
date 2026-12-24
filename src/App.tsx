@@ -8,7 +8,7 @@ import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { t, type Lang, type StringKey } from "./i18n";
 
 const isTauri = "__TAURI_INTERNALS__" in window;
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 
 type View = "compress" | "extract" | "browse" | "search" | "history" | "about";
 type Format = "zip" | "tar.zst" | "tar.gz";
@@ -903,6 +903,37 @@ export default function App() {
                         <span>{tr("items", { n: items.length })}</span>
                         <span className="mono">{human(totalInput)} {tr("total")}</span>
                         <button className="link-btn" onClick={() => setItems([])}>{tr("clearAll")}</button>
+                      </div>
+                    </div>
+                  )}
+
+                  {analysis && mediaPct >= 70 && items.length > 0 && (
+                    <div className="card hint-card">
+                      <div>
+                        <strong>💡 {tr("smartHintTitle")}</strong>
+                        <span>{tr("smartHintBody", { pct: mediaPct })}</span>
+                      </div>
+                      <button
+                        className="btn btn-dark small"
+                        onClick={() => {
+                          setFormat("zip");
+                          setLevel("fast");
+                        }}
+                      >
+                        {tr("applyFast")}
+                      </button>
+                    </div>
+                  )}
+                  {analysis && analysis.duplicate_files > 0 && items.length > 0 && (
+                    <div className="card hint-card">
+                      <div>
+                        <strong>⚠ {tr("duplicatesTitle")}</strong>
+                        <span>
+                          {tr("duplicatesBody", {
+                            n: analysis.duplicate_files,
+                            size: human(analysis.duplicate_bytes),
+                          })}
+                        </span>
                       </div>
                     </div>
                   )}

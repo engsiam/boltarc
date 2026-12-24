@@ -1011,7 +1011,7 @@ pub fn extract(
                 let mut entry = match &options.password {
                     Some(pw) if !pw.is_empty() => archive
                         .by_index_decrypt(i, pw.as_bytes())
-                        .map_err(|e| map_zip_password(e))?,
+                        .map_err(map_zip_password)?,
                     _ => archive.by_index(i)?,
                 };
                 if !entry_selected(entry.name(), &options.only) {
@@ -1259,7 +1259,7 @@ pub fn read_entry(
     }
     let mut out = Vec::new();
     let mut truncated = false;
-    let mut take = |reader: &mut dyn Read, out: &mut Vec<u8>| -> Result<bool> {
+    let take = |reader: &mut dyn Read, out: &mut Vec<u8>| -> Result<bool> {
         let mut limited = reader.take(max_bytes + 1);
         limited.read_to_end(out)?;
         if out.len() as u64 > max_bytes {

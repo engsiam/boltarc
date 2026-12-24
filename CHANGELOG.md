@@ -4,6 +4,24 @@ All notable changes to BoltArc are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-12-24
+
+### Added
+- **Smart compress hint**: when a selection is mostly already-compressed
+  media (photos/video), BoltArc says so and offers one-click
+  Fast + ZIP store — nearly the same size, much quicker.
+- **Duplicate detection**: identical files inside a selection are
+  flagged (hash-based) with the wasted space, before you compress.
+- Archive file icon in Explorer via the file associations, per-file
+  SHA-256 in Browse preview, fresh light/dark screenshots in the README.
+
+### Notes
+- Windows 11 top-level (first-level) context menu entries require a
+  signed sparse MSIX package with package identity. That would break
+  the simple per-user NSIS install (and needs a code-signing
+  certificate), so BoltArc deliberately stays with the classic menu
+  under "Show more options" for now — documented, not hidden.
+
 ## [0.3.0] — 2026-12-24
 
 ### Added
@@ -77,3 +95,5 @@ First public release. 🎉
 [0.2.0]: https://github.com/engsiam/boltarc/releases/tag/v0.2.0
 
 [0.3.0]: https://github.com/engsiam/boltarc/releases/tag/v0.3.0
+
+[0.4.0]: https://github.com/engsiam/boltarc/releases/tag/v0.4.0

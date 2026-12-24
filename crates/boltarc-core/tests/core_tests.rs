@@ -554,7 +554,7 @@ fn read_entry_and_sha256_entry() {
         write_file(&src.join("big.bin"), &[9u8; 100_000]);
         let archive = dir.path().join(format!("a.{ext}"));
         compress(
-            &[src.clone()],
+            std::slice::from_ref(&src),
             &archive,
             &opts(format),
             None,
@@ -899,7 +899,7 @@ fn creating_7z_or_rar_is_refused() {
     write_file(&src, b"x");
     for format in [Format::SevenZip, Format::Rar] {
         let err = compress(
-            &[src.clone()],
+            std::slice::from_ref(&src),
             &dir.path().join("out.bin"),
             &CompressOptions {
                 format,
