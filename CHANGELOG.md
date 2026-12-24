@@ -54,6 +54,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   panel, plus per-file SHA-256.
 - **Dark theme** and **বাংলা (Bengali) UI** toggles (title bar / About),
   both remembered between launches.
+- **Single-instance**: selecting many files in Explorer and choosing
+  "⚡ Compress with BoltArc" now opens ONE BoltArc window with all files
+  listed (previously one window per file). Same aggregation for
+  Extract Here / Extract to new folder.
 
 ## [0.1.1] — 2026-12-24
 

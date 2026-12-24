@@ -71,6 +71,50 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Option<LaunchInten
     })
 }
 
+/// Merge intents that arrived together (Explorer multi-select spawns one
+/// process per file; single-instance forwards each argv to the running
+/// app). Same-action paths combine into one intent, de-duplicated.
+/// Mixed actions: compress wins (collect every path), then extract-here,
+/// extract-to-folder, and finally the first browse/extract.
+pub fn merge_intents(intents: Vec<LaunchIntent>) -> Option<LaunchIntent> {
+    if intents.is_empty() {
+        return None;
+    }
+    if intents.len() == 1 {
+        return intents.into_iter().next();
+    }
+    for action in ["compress", "extract-here", "extract-to-folder"] {
+        let mut paths: Vec<String> = Vec::new();
+        for intent in &intents {
+            if intent.action == action {
+                for path in &intent.paths {
+                    if !paths.contains(path) {
+                        paths.push(path.clone());
+                    }
+                }
+            }
+        }
+        if !paths.is_empty() {
+            // For compress, also collect paths from any other intent:
+            // the user selected them all together.
+            if action == "compress" {
+                for intent in &intents {
+                    for path in &intent.paths {
+                        if !paths.contains(path) {
+                            paths.push(path.clone());
+                        }
+                    }
+                }
+            }
+            return Some(LaunchIntent {
+                action: action.to_string(),
+                paths,
+            });
+        }
+    }
+    intents.into_iter().next()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +178,50 @@ mod tests {
     fn bare_folder_or_file_opens_compress() {
         assert_eq!(parse(&[r"D:\photos"]).unwrap().action, "compress");
         assert_eq!(parse(&[r"D:\notes.txt"]).unwrap().action, "compress");
+    }
+
+    #[test]
+    fn merge_multi_select_compress() {
+        // Explorer with 3 files selected -> 3 forwarded --compress intents.
+        let merged = merge_intents(vec![
+            parse(&["--compress", r"D:\a.txt"]).unwrap(),
+            parse(&["--compress", r"D:\b c.txt"]).unwrap(),
+            parse(&["--compress", r"D:\বাংলা.txt"]).unwrap(),
+            parse(&["--compress", r"D:\a.txt"]).unwrap(), // duplicate
+        ])
+        .unwrap();
+        assert_eq!(merged.action, "compress");
+        assert_eq!(merged.paths.len(), 3);
+        assert_eq!(merged.paths[1], r"D:\b c.txt");
+    }
+
+    #[test]
+    fn merge_extract_here_multiple_archives() {
+        let merged = merge_intents(vec![
+            parse(&["--extract-here", r"D:\a.zip"]).unwrap(),
+            parse(&["--extract-here", r"D:\b.zip"]).unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(merged.action, "extract-here");
+        assert_eq!(merged.paths.len(), 2);
+    }
+
+    #[test]
+    fn merge_mixed_prefers_compress_and_collects_all() {
+        let merged = merge_intents(vec![
+            parse(&["--extract", r"D:\a.zip"]).unwrap(),
+            parse(&["--compress", r"D:\b.txt"]).unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(merged.action, "compress");
+        assert_eq!(merged.paths.len(), 2);
+    }
+
+    #[test]
+    fn merge_single_and_empty() {
+        assert_eq!(merge_intents(vec![]), None);
+        let one = parse(&["--browse", r"D:\a.zip"]).unwrap();
+        assert_eq!(merge_intents(vec![one.clone()]), Some(one));
     }
 
     #[test]
