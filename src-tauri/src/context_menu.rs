@@ -1,0 +1,260 @@
+//! Windows Explorer right-click menu (per-user, HKCU — no admin needed).
+//!
+//! The installers register these verbs too (NSIS hooks in `nsis/hooks.nsh`,
+//! WiX fragment in `wix/context-menu.wxs` — keep all three in sync). This
+//! module lets the app itself add/remove them, which covers portable/MSI
+//! users and anyone who wants the menu without reinstalling.
+//!
+//! Archive verbs live under `SystemFileAssociations\<ext>` so they appear
+//! no matter which app is the default for that extension. `.tar.gz` /
+//! `.tar.zst` are covered by their final extension (`.gz` / `.zst`).
+//!
+//! Note: on Windows 11, classic registry verbs appear under
+//! "Show more options" (Shift+F10) — the top-level menu needs a sparse
+//! MSIX package, which is future work.
+
+use serde::Serialize;
+
+/// One shell verb: key suffix under `HKCU\Software\Classes`, menu label,
+/// and the command argument (`%1` = clicked item, `%V` = folder background).
+pub struct Verb {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub arg: &'static str,
+    pub placeholder: &'static str,
+}
+
+pub const VERBS: &[Verb] = &[
+    Verb {
+        key: r"*\shell\BoltArcCompress",
+        label: "⚡ Compress with BoltArc",
+        arg: "--compress",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"Directory\shell\BoltArcCompress",
+        label: "⚡ Compress with BoltArc",
+        arg: "--compress",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"Directory\Background\shell\BoltArcCompress",
+        label: "⚡ Compress this folder with BoltArc",
+        arg: "--compress",
+        placeholder: "%V",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.zip\shell\BoltArcExtract",
+        label: "⚡ Extract with BoltArc",
+        arg: "--extract",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.tar\shell\BoltArcExtract",
+        label: "⚡ Extract with BoltArc",
+        arg: "--extract",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.tgz\shell\BoltArcExtract",
+        label: "⚡ Extract with BoltArc",
+        arg: "--extract",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.gz\shell\BoltArcExtract",
+        label: "⚡ Extract with BoltArc",
+        arg: "--extract",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.zst\shell\BoltArcExtract",
+        label: "⚡ Extract with BoltArc",
+        arg: "--extract",
+        placeholder: "%1",
+    },
+];
+
+/// A single registry value to write. `name: None` = the key's default value.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RegValue {
+    pub key: String,
+    pub name: Option<&'static str>,
+    pub value: String,
+}
+
+/// All registry values for the menu, pointing at `exe`.
+/// Pure function — unit-tested on every platform.
+pub fn reg_values(exe: &str) -> Vec<RegValue> {
+    let mut out = Vec::new();
+    for verb in VERBS {
+        let base = format!(r"HKCU\Software\Classes\{}", verb.key);
+        out.push(RegValue {
+            key: base.clone(),
+            name: None,
+            value: verb.label.to_string(),
+        });
+        out.push(RegValue {
+            key: base.clone(),
+            name: Some("Icon"),
+            value: format!("\"{exe}\",0"),
+        });
+        out.push(RegValue {
+            key: format!(r"{base}\command"),
+            name: None,
+            value: format!("\"{exe}\" {} \"{}\"", verb.arg, verb.placeholder),
+        });
+    }
+    out
+}
+
+/// Verb key paths (for removal / status checks).
+pub fn verb_keys() -> Vec<String> {
+    VERBS
+        .iter()
+        .map(|v| format!(r"HKCU\Software\Classes\{}", v.key))
+        .collect()
+}
+
+#[derive(Debug, Serialize)]
+pub struct ContextMenuStatus {
+    pub supported: bool,
+    pub enabled: bool,
+}
+
+#[cfg(target_os = "windows")]
+mod imp {
+    use super::{reg_values, verb_keys, ContextMenuStatus};
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    /// CREATE_NO_WINDOW — never flash a console from the GUI app.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fn reg(args: &[&str]) -> Result<bool, String> {
+        let status = Command::new("reg")
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("could not run reg.exe: {e}"))?;
+        Ok(status.success())
+    }
+
+    pub fn status() -> ContextMenuStatus {
+        // Enabled = the folder verb exists (installers write all or none).
+        let key = &verb_keys()[1];
+        let enabled = reg(&["query", key]).unwrap_or(false);
+        ContextMenuStatus {
+            supported: true,
+            enabled,
+        }
+    }
+
+    pub fn set_enabled(enabled: bool) -> Result<ContextMenuStatus, String> {
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .to_string();
+            for v in reg_values(&exe) {
+                let mut args: Vec<&str> = vec!["add", &v.key];
+                match v.name {
+                    Some(name) => args.extend(["/v", name]),
+                    None => args.push("/ve"),
+                }
+                args.extend(["/t", "REG_SZ", "/d", &v.value, "/f"]);
+                if !reg(&args)? {
+                    return Err(format!("failed to write {}", v.key));
+                }
+            }
+        } else {
+            for key in verb_keys() {
+                // Ignore "key not found" — removal is idempotent.
+                let _ = reg(&["delete", &key, "/f"]);
+            }
+        }
+        Ok(status())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod imp {
+    use super::ContextMenuStatus;
+
+    pub fn status() -> ContextMenuStatus {
+        ContextMenuStatus {
+            supported: false,
+            enabled: false,
+        }
+    }
+
+    pub fn set_enabled(_enabled: bool) -> Result<ContextMenuStatus, String> {
+        Err("Explorer context menu is a Windows feature".into())
+    }
+}
+
+pub fn status() -> ContextMenuStatus {
+    imp::status()
+}
+
+pub fn set_enabled(enabled: bool) -> Result<ContextMenuStatus, String> {
+    imp::set_enabled(enabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compress_verb_on_files_folders_and_background() {
+        let values = reg_values(r"C:\Apps\BoltArc\BoltArc.exe");
+        let commands: Vec<&str> = values
+            .iter()
+            .filter(|v| v.key.ends_with(r"\command"))
+            .map(|v| v.value.as_str())
+            .collect();
+        assert!(commands.contains(&r#""C:\Apps\BoltArc\BoltArc.exe" --compress "%1""#));
+        assert!(commands.contains(&r#""C:\Apps\BoltArc\BoltArc.exe" --compress "%V""#));
+        assert!(commands.contains(&r#""C:\Apps\BoltArc\BoltArc.exe" --extract "%1""#));
+    }
+
+    #[test]
+    fn every_verb_has_label_icon_and_command() {
+        let values = reg_values(r"C:\BoltArc.exe");
+        assert_eq!(values.len(), VERBS.len() * 3);
+        for verb in VERBS {
+            let base = format!(r"HKCU\Software\Classes\{}", verb.key);
+            assert!(values
+                .iter()
+                .any(|v| v.key == base && v.name.is_none() && v.value == verb.label));
+            assert!(values
+                .iter()
+                .any(|v| v.key == base && v.name == Some("Icon")));
+            assert!(values.iter().any(|v| v.key == format!(r"{base}\command")));
+        }
+    }
+
+    #[test]
+    fn archive_extensions_covered() {
+        let keys = verb_keys();
+        for ext in [".zip", ".tar", ".tgz", ".gz", ".zst"] {
+            assert!(
+                keys.iter().any(|k| k.contains(ext)),
+                "missing verb for {ext}"
+            );
+        }
+    }
+
+    #[test]
+    fn exe_path_with_spaces_is_quoted() {
+        let values = reg_values(r"C:\Program Files\BoltArc\BoltArc.exe");
+        assert!(values
+            .iter()
+            .filter(|v| v.key.ends_with(r"\command"))
+            .all(|v| v
+                .value
+                .starts_with(r#""C:\Program Files\BoltArc\BoltArc.exe" --"#)));
+    }
+}

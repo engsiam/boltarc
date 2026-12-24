@@ -64,6 +64,9 @@ and current Windows 10).
 - **Verify** integrity (CRC / read-through) and compute **SHA-256**
   checksums.
 - **History** of your recent work, stored only on your PC.
+- **Explorer right-click menu** — "⚡ Compress with BoltArc" on any file
+  or folder, "⚡ Extract with BoltArc" on archives (per-user, no admin;
+  toggle in About; on Windows 11 under "Show more options").
 - **Unicode done right** — Bengali, emoji and accented filenames,
   hidden files, nested folders and empty files all round-trip losslessly.
 - **CLI included** for scripts and power users (below).
@@ -153,7 +156,7 @@ React UI. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full tour.
 - [ ] RAR extraction research (creation is proprietary — never)
 - [ ] Password-protected ZIP (AES)
 - [ ] Split archives (multi-volume)
-- [ ] Windows Explorer context menu + file associations
+- [x] Windows Explorer context menu (v0.1.1) · file associations next
 - [ ] Dark theme
 - [ ] Translations — Bengali first 🇧🇩
 - [ ] macOS & Linux builds

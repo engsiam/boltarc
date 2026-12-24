@@ -6,7 +6,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 
 const isTauri = "__TAURI_INTERNALS__" in window;
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 
 type View = "compress" | "extract" | "browse" | "history" | "about";
 type Format = "zip" | "tar.zst" | "tar.gz";
@@ -58,6 +58,14 @@ interface TestReport {
   entries: number;
   bytes_checked: number;
   error: string | null;
+}
+interface LaunchIntent {
+  action: "compress" | "extract" | "browse";
+  paths: string[];
+}
+interface ContextMenuStatus {
+  supported: boolean;
+  enabled: boolean;
 }
 interface HistoryEntry {
   kind: string;
@@ -145,6 +153,7 @@ export default function App() {
   const [filter, setFilter] = useState("");
 
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuStatus | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
   const showToast = useCallback((msg: string) => {
@@ -237,6 +246,42 @@ export default function App() {
     },
     [addPaths, loadArchive, view]
   );
+
+  // Opened from Explorer right-click / a bare path? Apply that intent once.
+  useEffect(() => {
+    if (!isTauri) return;
+    invoke<ContextMenuStatus>("context_menu_status").then(setCtxMenu).catch(() => {});
+    invoke<LaunchIntent | null>("take_initial_intent")
+      .then(async (intent) => {
+        if (!intent || !intent.paths.length) return;
+        if (intent.action === "compress") {
+          setView("compress");
+          await addPaths(intent.paths);
+        } else {
+          setView(intent.action === "browse" ? "browse" : "extract");
+          await loadArchive(intent.paths[0]);
+        }
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function toggleContextMenu() {
+    if (!isTauri || !ctxMenu) return;
+    try {
+      const next = await invoke<ContextMenuStatus>("set_context_menu", {
+        enabled: !ctxMenu.enabled,
+      });
+      setCtxMenu(next);
+      showToast(
+        next.enabled
+          ? "Explorer right-click menu added — right-click any file or folder."
+          : "Explorer right-click menu removed."
+      );
+    } catch (e) {
+      showToast(`Could not update the right-click menu: ${String(e)}`);
+    }
+  }
 
   async function pickFiles() {
     if (!isTauri) return desktopOnly();
@@ -780,6 +825,35 @@ export default function App() {
                 <div className="card about-card"><label>LICENSE</label><strong>MIT — free &amp; open source</strong></div>
                 <div className="card about-card"><label>BUILT WITH</label><strong>Rust · Tauri · React</strong></div>
                 <div className="card about-card"><label>CLI INCLUDED</label><strong className="mono">boltarc compress / extract / bench</strong></div>
+              </div>
+              <div className="card credit-card">
+                <label>WINDOWS EXPLORER</label>
+                <strong className="credit-name">Right-click menu</strong>
+                <span>
+                  “⚡ Compress with BoltArc” on files &amp; folders, “⚡ Extract with
+                  BoltArc” on archives. Per-user, no admin needed. On Windows 11 it
+                  lives under “Show more options”.
+                </span>
+                <div className="credit-links">
+                  <button
+                    className="btn btn-dark"
+                    disabled={!isTauri || !ctxMenu?.supported}
+                    onClick={toggleContextMenu}
+                  >
+                    {ctxMenu?.enabled
+                      ? "Remove Explorer right-click menu"
+                      : "Add Explorer right-click menu"}
+                  </button>
+                </div>
+                {ctxMenu && (
+                  <p className="copyright">
+                    {ctxMenu.supported
+                      ? ctxMenu.enabled
+                        ? "Status: added ✓"
+                        : "Status: not added yet"
+                      : "Available in the Windows app"}
+                  </p>
+                )}
               </div>
               <div className="card credit-card">
                 <label>CREATED BY</label>

@@ -4,7 +4,7 @@ members = ["crates/boltarc-core", "crates/boltarc-cli"]
 exclude = ["src-tauri"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 authors = ["Md. Shohrab Hossain / INFINISOFT TECHNOLOGY"]
 license = "MIT"

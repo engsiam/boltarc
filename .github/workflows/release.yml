@@ -47,6 +47,8 @@ jobs:
             The standalone `boltarc-cli-windows-x64.zip` contains the `boltarc.exe` command-line tool.
 
             ZIP · TAR.ZST (multithreaded zstd) · TAR.GZ — compress, extract, browse, verify.
+            Right-click any file or folder in Explorer: “⚡ Compress with BoltArc”
+            (Windows 11: under “Show more options”). See CHANGELOG for what's new.
             No ads, no nagware, MIT licensed.
 
             By Md. Shohrab Hossain / INFINISOFT TECHNOLOGY — https://infinisoftech.com

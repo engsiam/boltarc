@@ -26,6 +26,12 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
+      # Tauri shell unit tests (launch args, context-menu registry plan).
+      # Windows-only: the Linux runner has no GTK/WebKit system libs.
+      - name: App shell tests (Windows)
+        if: matrix.os == 'windows-latest'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
   frontend:
     name: Frontend build
     runs-on: ubuntu-latest

@@ -4,6 +4,20 @@ All notable changes to BoltArc are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] — 2026-12-24
+
+### Added
+- **Windows Explorer right-click menu** (per-user, no admin): 
+  "⚡ Compress with BoltArc" on files, folders and folder background;
+  "⚡ Extract with BoltArc" on `.zip`, `.tar`, `.tgz`, `.tar.gz` and
+  `.tar.zst` archives — with the BoltArc icon. Registered by both the
+  NSIS and MSI installers, removed on uninstall, and toggleable anytime
+  from About → Windows Explorer. On Windows 11 the entries live under
+  "Show more options" (classic menu).
+- Launch arguments: `BoltArc.exe --compress <path>` / `--extract <path>`
+  (bare archive paths open in Extract), so context-menu clicks land in
+  the right view with the file pre-loaded. Spaces and Bengali paths OK.
+
 ## [0.1.0] — 2026-12-23
 
 First public release. 🎉
@@ -24,3 +38,5 @@ First public release. 🎉
 - MIT license, contribution guide, CI and automated Windows releases.
 
 [0.1.0]: https://github.com/engsiam/boltarc/releases/tag/v0.1.0
+
+[0.1.1]: https://github.com/engsiam/boltarc/releases/tag/v0.1.1

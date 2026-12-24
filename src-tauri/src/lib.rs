@@ -6,6 +6,10 @@ use boltarc_core::{
     compress, detect_format, extract, human_bytes, list, sha256_file, test, ArchiveInfo,
     CancelToken, CompressOptions, ExtractOptions, Format, Level, OpReport, Progress, TestReport,
 };
+mod context_menu;
+mod launch;
+
+use launch::LaunchIntent;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -14,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 #[derive(Default)]
 struct AppState {
     current_cancel: Mutex<Option<CancelToken>>,
+    initial_intent: Mutex<Option<LaunchIntent>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -302,10 +307,31 @@ fn clear_history(app: AppHandle) -> Result<(), String> {
     std::fs::write(path, "[]").map_err(|e| e.to_string())
 }
 
+/// How the app was launched (Explorer right-click, bare path, or normal).
+/// The frontend calls this once on load; `take` so it applies only once.
+#[tauri::command]
+fn take_initial_intent(state: State<AppState>) -> Option<LaunchIntent> {
+    state.initial_intent.lock().unwrap().take()
+}
+
+#[tauri::command]
+fn context_menu_status() -> context_menu::ContextMenuStatus {
+    context_menu::status()
+}
+
+#[tauri::command]
+fn set_context_menu(enabled: bool) -> Result<context_menu::ContextMenuStatus, String> {
+    context_menu::set_enabled(enabled)
+}
+
 pub fn run() {
+    let intent = launch::parse_args(std::env::args().skip(1));
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState::default())
+        .manage(AppState {
+            current_cancel: Mutex::new(None),
+            initial_intent: Mutex::new(intent),
+        })
         .invoke_handler(tauri::generate_handler![
             compress_files,
             list_archive,
@@ -319,7 +345,10 @@ pub fn run() {
             cancel_current,
             get_history,
             record_history,
-            clear_history
+            clear_history,
+            take_initial_intent,
+            context_menu_status,
+            set_context_menu
         ])
         .run(tauri::generate_context!())
         .expect("error while running BoltArc");
