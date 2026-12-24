@@ -434,26 +434,38 @@ export default function App() {
     [archivePassword, loadArchive, record, showToast, tr]
   );
 
-  // Opened from Explorer right-click / double-click / a bare path?
+  // Apply a launch intent: initial launch, or forwarded by a later
+  // instance (single-instance aggregation of Explorer multi-select).
+  const applyIntent = useCallback(
+    async (intent: LaunchIntent | null) => {
+      if (!intent || !intent.paths.length) return;
+      if (intent.action === "compress") {
+        setView("compress");
+        await addPaths(intent.paths);
+      } else if (intent.action === "extract-here") {
+        for (const path of intent.paths) await runQuickExtract(path, false);
+      } else if (intent.action === "extract-to-folder") {
+        for (const path of intent.paths) await runQuickExtract(path, true);
+      } else {
+        setView(intent.action === "browse" ? "browse" : "extract");
+        await loadArchive(intent.paths[0]);
+      }
+    },
+    [addPaths, loadArchive, runQuickExtract]
+  );
+
   useEffect(() => {
     if (!isTauri) return;
     invoke<ContextMenuStatus>("context_menu_status").then(setCtxMenu).catch(() => {});
     invoke<LaunchIntent | null>("take_initial_intent")
-      .then(async (intent) => {
-        if (!intent || !intent.paths.length) return;
-        if (intent.action === "compress") {
-          setView("compress");
-          await addPaths(intent.paths);
-        } else if (intent.action === "extract-here") {
-          await runQuickExtract(intent.paths[0], false);
-        } else if (intent.action === "extract-to-folder") {
-          await runQuickExtract(intent.paths[0], true);
-        } else {
-          setView(intent.action === "browse" ? "browse" : "extract");
-          await loadArchive(intent.paths[0]);
-        }
-      })
+      .then((intent) => applyIntent(intent))
       .catch(() => {});
+    const unlisten = listen<LaunchIntent>("boltarc://intent", (e) => {
+      void applyIntent(e.payload);
+    });
+    return () => {
+      void unlisten.then((f) => f());
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

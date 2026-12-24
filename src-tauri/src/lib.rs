@@ -20,6 +20,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 struct AppState {
     current_cancel: Mutex<Option<CancelToken>>,
     initial_intent: Mutex<Option<LaunchIntent>>,
+    /// Intents forwarded by later instances (Explorer multi-select spawns
+    /// one process per file), buffered briefly so they merge into one.
+    pending_intents: Mutex<Vec<LaunchIntent>>,
+    flush_scheduled: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Debug, Serialize)]
@@ -462,14 +466,68 @@ fn set_context_menu(enabled: bool) -> Result<context_menu::ContextMenuStatus, St
     context_menu::set_enabled(enabled)
 }
 
+/// Buffer a forwarded intent and flush the merged result after a short
+/// quiet window, so selecting 20 files in Explorer opens ONE BoltArc
+/// window with all 20 listed — not 20 windows.
+fn queue_intent(app: &AppHandle, intent: LaunchIntent) {
+    let state = app.state::<AppState>();
+    state.pending_intents.lock().unwrap().push(intent);
+    if state
+        .flush_scheduled
+        .swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        return; // a flush is already counting down
+    }
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let state = app.state::<AppState>();
+        let pending: Vec<LaunchIntent> =
+            std::mem::take(&mut *state.pending_intents.lock().unwrap());
+        if let Some(merged) = launch::merge_intents(pending) {
+            let _ = app.emit("boltarc://intent", merged);
+        }
+        // Anything that arrived while we flushed gets another round.
+        if state.pending_intents.lock().unwrap().is_empty() {
+            state
+                .flush_scheduled
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            // Re-check after clearing the flag to avoid a lost wakeup.
+            if state.pending_intents.lock().unwrap().is_empty() {
+                break;
+            }
+            if state
+                .flush_scheduled
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                break;
+            }
+        }
+    });
+}
+
 pub fn run() {
     let intent = launch::parse_args(std::env::args().skip(1));
     tauri::Builder::default()
+        // Single instance FIRST: later launches forward their argv here
+        // and exit, instead of opening another window per file.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            if let Some(intent) = launch::parse_args(args.into_iter().skip(1)) {
+                queue_intent(app, intent);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_drag::init())
         .manage(AppState {
             current_cancel: Mutex::new(None),
             initial_intent: Mutex::new(intent),
+            pending_intents: Mutex::new(Vec::new()),
+            flush_scheduled: std::sync::atomic::AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
             compress_files,
