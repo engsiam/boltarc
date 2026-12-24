@@ -61,11 +61,16 @@ and current Windows 10).
 
 > **Windows 11 FIRST right-click menu (v0.5.0+):** install BoltArc, open
 > it, go to **About → "Enable Windows 11 right-click menu"**. One click —
-> no admin — and **"Compress with BoltArc"** (with the BoltArc icon) sits
+> no admin — and the **"BoltArc" submenu** (with the BoltArc icon) sits
 > directly in the first right-click menu, no "Show more options" step.
-> Archives get a **"BoltArc" submenu**: Extract Here / Extract to new
-> folder / Open with BoltArc. Selecting many files passes them all to one
-> BoltArc window.
+> For files & folders: **⚡ Compress to ZIP here** and **Compress to
+> TAR.ZST here** create the archive right there in one click — no
+> options window, named after your selection, auto-numbered instead of
+> overwriting — plus **Compress with BoltArc…** to open the app with
+> options. Archives get Extract Here / Extract to new folder / Open
+> with BoltArc. Selecting many files makes ONE archive with all of
+> them. (After each update, re-click About → Enable once for the new
+> signed package.)
 >
 > How it works, honestly: Windows 11 only allows first-menu entries from
 > apps with package identity, so enabling trusts the bundled
@@ -98,13 +103,17 @@ and current Windows 10).
 - **Verify** integrity (CRC / read-through) and compute **SHA-256**
   checksums.
 - **History** of your recent work, stored only on your PC.
+- **One-click instant ZIP from right-click** — "⚡ Compress to ZIP here"
+  (or TAR.ZST) in the BoltArc submenu creates the archive in the same
+  folder immediately, WinRAR-style: progress card, done card with size
+  + Open folder, smart naming, never overwrites.
 - **Explorer right-click menu, Windows 11 first level** — enable once in
-  About and "Compress with BoltArc" (with icon) is in the FIRST
-  right-click menu for files & folders; archives get a "BoltArc" submenu
-  (Extract Here / Extract to new folder / Open with BoltArc). The
-  classic entries under "Show more options" remain as a fallback, plus
-  an optional classic-menu-everywhere toggle. Double-clicking an archive
-  opens it in Browse.
+  About and the "BoltArc" submenu (with icon) is in the FIRST
+  right-click menu for files & folders and archives (Extract Here /
+  Extract to new folder / Open with BoltArc). The classic entries under
+  "Show more options" remain as a fallback, plus an optional
+  classic-menu-everywhere toggle. Double-clicking an archive opens it
+  in Browse.
 - **Browse like a folder** — breadcrumb navigation, multi-select
   extract, drag files straight out to Explorer, and preview images,
   text/code and PDF without extracting.

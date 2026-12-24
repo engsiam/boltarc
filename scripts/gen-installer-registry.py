@@ -4,10 +4,12 @@ Keep VERBS/EXTENSIONS in sync with src-tauri/src/context_menu.rs.
 Existing WiX component GUIDs are preserved (MSI upgrade stability)."""
 import pathlib, re, uuid
 
+# NOTE: keep existing verbs first/in order — WiX component GUIDs are
+# preserved by index for MSI upgrade stability; new verbs append at end.
 VERBS = [
-    (r"*\shell\BoltArcCompress", "⚡ Compress with BoltArc", "--compress", "%1"),
-    (r"Directory\shell\BoltArcCompress", "⚡ Compress with BoltArc", "--compress", "%1"),
-    (r"Directory\Background\shell\BoltArcCompress", "⚡ Compress this folder with BoltArc", "--compress", "%V"),
+    (r"*\shell\BoltArcCompress", "Compress with BoltArc…", "--compress", "%1"),
+    (r"Directory\shell\BoltArcCompress", "Compress with BoltArc…", "--compress", "%1"),
+    (r"Directory\Background\shell\BoltArcCompress", "Compress this folder with BoltArc…", "--compress", "%V"),
 ]
 EXTS = [".zip", ".tar", ".tgz", ".gz", ".zst", ".7z", ".rar"]
 for ext in EXTS:
@@ -16,6 +18,14 @@ for ext in EXTS:
     VERBS.append((rf"SystemFileAssociations\{ext}\shell\BoltArcExtractHere", "⚡ Extract Here", "--extract-here", "%1"))
 for ext in EXTS:
     VERBS.append((rf"SystemFileAssociations\{ext}\shell\BoltArcExtractToFolder", "⚡ Extract to new folder", "--extract-to-folder", "%1"))
+
+VERBS += [
+    (r"*\shell\BoltArcCompressZipHere", "⚡ Compress to ZIP here", "--compress-zip-here", "%1"),
+    (r"*\shell\BoltArcCompressZstHere", "Compress to TAR.ZST here", "--compress-zst-here", "%1"),
+    (r"Directory\shell\BoltArcCompressZipHere", "⚡ Compress to ZIP here", "--compress-zip-here", "%1"),
+    (r"Directory\shell\BoltArcCompressZstHere", "Compress to TAR.ZST here", "--compress-zst-here", "%1"),
+    (r"Directory\Background\shell\BoltArcCompressZipHere", "⚡ Compress this folder to ZIP here", "--compress-zip-here", "%V"),
+]
 
 PROG_ID = "BoltArc.Archive"
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -45,6 +55,10 @@ for ext in EXTS:
     lines.append(rf'  DeleteRegValue HKCU "Software\Classes\{ext}\OpenWithProgids" "{PROG_ID}"')
     lines.append(rf'  DeleteRegValue HKCU "Software\Classes\{ext}" ""')
 lines += ["!macroend", "", "!macro NSIS_HOOK_POSTUNINSTALL",
+          "  ; Remove the Windows 11 first-menu identity package if it was enabled",
+          "  ; in About (best effort, per-user, no admin). The trusted certificate",
+          "  ; is left in the user's store; it only identifies INFINISOFT packages.",
+          "  nsExec::ExecToLog 'powershell -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"Get-AppxPackage -Name INFINISOFT.BoltArc.Shell | Remove-AppxPackage\"'",
           "  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'", "!macroend", ""]
 (root / "src-tauri/nsis/hooks.nsh").write_bytes(b"\xef\xbb\xbf" + "\n".join(lines).encode())
 
@@ -67,7 +81,7 @@ for i, (key, label, arg, ph) in enumerate(VERBS):
     out.append(f'      <Component Id="BoltArcCtx{i}" Guid="{guid(i)}">')
     out.append(f'        <RegistryKey Root="HKCU" Key="{esc(k)}">')
     # WiX/MSI database codepage 1252 cannot encode ⚡ — MSI labels are plain.
-    out.append(f'          <RegistryValue Type="string" Value="{esc(label.replace("⚡ ", ""))}" KeyPath="yes" />')
+    out.append(f'          <RegistryValue Type="string" Value="{esc(label.replace("⚡ ", "").replace("…", "..."))}" KeyPath="yes" />')
     out.append(r'          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />')
     out.append('          <RegistryKey Key="command">')
     out.append(rf'            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; {arg} &quot;{ph}&quot;" />')

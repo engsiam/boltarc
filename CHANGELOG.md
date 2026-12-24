@@ -4,6 +4,28 @@ All notable changes to BoltArc are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] — 2026-12-24
+
+### Added
+- **One-click instant compress from right-click** — like WinRAR's
+  "Add to archive": right-click files/folders → **BoltArc** submenu →
+  **⚡ Compress to ZIP here** (or **Compress to TAR.ZST here**, fastest)
+  and the archive is created right there in the same folder. No options
+  window — just a small progress card, then a done card with the archive
+  name + size and an **Open folder** button. Naming: single item keeps
+  its name (`photos.zip`), multi-select uses the parent folder's name,
+  collisions auto-number (`photos (2).zip`) — never silently overwrites.
+  Multi-select still produces ONE archive with all files.
+  **Compress with BoltArc…** in the same submenu opens the app with
+  options, as before. The classic menu under "Show more options" gets
+  the same three entries.
+- New app args `--compress-zip-here` / `--compress-zst-here`.
+
+### Notes
+- After updating, re-click **About → "Enable Windows 11 right-click
+  menu"** once (new signed identity package per release) so the first
+  menu shows the new submenu. The classic menu updates with the install.
+
 ## [0.5.0] — 2026-12-24
 
 ### Added

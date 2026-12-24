@@ -17,7 +17,7 @@
 #[cfg(target_os = "windows")]
 mod com;
 
-/// COM class id of the "Compress with BoltArc" command.
+/// COM class id of the "BoltArc" submenu root for files/folders.
 /// Must match `shell/AppxManifest.xml`.
 pub const CLSID_COMPRESS: &str = "30c7b395-3df9-4746-ba22-d888c80f4eca";
 /// COM class id of the archive submenu root ("BoltArc").
@@ -25,11 +25,19 @@ pub const CLSID_COMPRESS: &str = "30c7b395-3df9-4746-ba22-d888c80f4eca";
 pub const CLSID_ARCHIVE: &str = "3083804c-49d4-4caf-888c-4b9a21db0c07";
 
 /// One menu verb. The two root verbs are COM classes registered in the
-/// sparse package manifest; the three archive sub-verbs are created by the
-/// archive root's `EnumSubCommands` and need no registration.
+/// sparse package manifest; sub-verbs are created by a root's
+/// `EnumSubCommands` and need no registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerbKind {
+    /// "BoltArc" submenu root for files/folders (COM class).
+    CompressRoot,
+    /// One-click: ZIP created right there, no options window.
+    CompressZipHere,
+    /// One-click: TAR.ZST created right there, no options window.
+    CompressZstHere,
+    /// Opens the app Compress view with the selection (options).
     Compress,
+    /// "BoltArc" submenu root for archives (COM class).
     ArchiveRoot,
     ExtractHere,
     ExtractToFolder,
@@ -39,7 +47,10 @@ pub enum VerbKind {
 impl VerbKind {
     pub fn title(self) -> &'static str {
         match self {
-            VerbKind::Compress => "Compress with BoltArc",
+            VerbKind::CompressRoot => "BoltArc",
+            VerbKind::CompressZipHere => "\u{26a1} Compress to ZIP here",
+            VerbKind::CompressZstHere => "Compress to TAR.ZST here",
+            VerbKind::Compress => "Compress with BoltArc\u{2026}",
             VerbKind::ArchiveRoot => "BoltArc",
             VerbKind::ExtractHere => "Extract Here",
             VerbKind::ExtractToFolder => "Extract to new folder",
@@ -49,7 +60,10 @@ impl VerbKind {
 
     pub fn tooltip(self) -> &'static str {
         match self {
-            VerbKind::Compress => "Compress the selected files with BoltArc",
+            VerbKind::CompressRoot => "BoltArc compress actions",
+            VerbKind::CompressZipHere => "Create a ZIP right here, one click, no options",
+            VerbKind::CompressZstHere => "Create a TAR.ZST right here (fastest), one click",
+            VerbKind::Compress => "Open BoltArc to choose format, level and options",
             VerbKind::ArchiveRoot => "BoltArc archive actions",
             VerbKind::ExtractHere => "Extract this archive here with BoltArc",
             VerbKind::ExtractToFolder => "Extract this archive to a new folder with BoltArc",
@@ -61,6 +75,9 @@ impl VerbKind {
     /// which never invokes directly).
     pub fn arg(self) -> Option<&'static str> {
         match self {
+            VerbKind::CompressRoot => None,
+            VerbKind::CompressZipHere => Some("--compress-zip-here"),
+            VerbKind::CompressZstHere => Some("--compress-zst-here"),
             VerbKind::Compress => Some("--compress"),
             VerbKind::ArchiveRoot => None,
             VerbKind::ExtractHere => Some("--extract-here"),
@@ -72,7 +89,10 @@ impl VerbKind {
     /// Stable canonical-name GUID per verb (IExplorerCommand::GetCanonicalName).
     pub fn canonical_guid(self) -> &'static str {
         match self {
-            VerbKind::Compress => CLSID_COMPRESS,
+            VerbKind::CompressRoot => CLSID_COMPRESS,
+            VerbKind::CompressZipHere => "a1f3c2d4-5e6b-4a7c-8d9e-0f1a2b3c4d5e",
+            VerbKind::CompressZstHere => "b2e4d3c5-6f7a-4b8d-9e0f-1a2b3c4d5e6f",
+            VerbKind::Compress => "c3d5e4f6-7a8b-4c9e-af10-2b3c4d5e6f70",
             VerbKind::ArchiveRoot => CLSID_ARCHIVE,
             VerbKind::ExtractHere => "e4d48a0f-695b-4970-beed-17941d929eea",
             VerbKind::ExtractToFolder => "3660e52b-c766-4a9a-88f3-961860708b84",
@@ -82,6 +102,11 @@ impl VerbKind {
 
     pub fn subcommands(self) -> &'static [VerbKind] {
         match self {
+            VerbKind::CompressRoot => &[
+                VerbKind::CompressZipHere,
+                VerbKind::CompressZstHere,
+                VerbKind::Compress,
+            ],
             VerbKind::ArchiveRoot => &[
                 VerbKind::ExtractHere,
                 VerbKind::ExtractToFolder,
@@ -166,13 +191,13 @@ mod tests {
     fn compress_command_all_selected_paths_one_invocation() {
         let cmd = build_command_line(
             r"C:\Users\Shohrab\AppData\Local\BoltArc\BoltArc.exe",
-            VerbKind::Compress,
+            VerbKind::CompressZipHere,
             &paths(&[r"D:\a b.txt", r"D:\বাংলা ফোল্ডার", r"D:\c.txt"]),
         )
         .unwrap();
         assert_eq!(
             cmd,
-            r#"C:\Users\Shohrab\AppData\Local\BoltArc\BoltArc.exe --compress "D:\a b.txt" "D:\বাংলা ফোল্ডার" D:\c.txt"#
+            r#"C:\Users\Shohrab\AppData\Local\BoltArc\BoltArc.exe --compress-zip-here "D:\a b.txt" "D:\বাংলা ফোল্ডার" D:\c.txt"#
         );
     }
 
@@ -209,6 +234,9 @@ mod tests {
                 .is_none()
         );
         assert!(build_command_line("BoltArc.exe", VerbKind::Compress, &[]).is_none());
+        assert_eq!(VerbKind::CompressZipHere.arg(), Some("--compress-zip-here"));
+        assert_eq!(VerbKind::CompressZstHere.arg(), Some("--compress-zst-here"));
+        assert_eq!(VerbKind::CompressRoot.arg(), None);
     }
 
     #[test]
@@ -240,9 +268,25 @@ mod tests {
     fn submenu_shape() {
         assert_eq!(VerbKind::ArchiveRoot.subcommands().len(), 3);
         assert_eq!(VerbKind::ArchiveRoot.title(), "BoltArc");
-        assert_eq!(VerbKind::Compress.title(), "Compress with BoltArc");
+        assert_eq!(VerbKind::CompressRoot.title(), "BoltArc");
+        assert_eq!(
+            VerbKind::CompressRoot.subcommands(),
+            &[
+                VerbKind::CompressZipHere,
+                VerbKind::CompressZstHere,
+                VerbKind::Compress
+            ]
+        );
+        assert_eq!(
+            VerbKind::CompressZipHere.title(),
+            "\u{26a1} Compress to ZIP here"
+        );
+        assert_eq!(VerbKind::Compress.title(), "Compress with BoltArc\u{2026}");
         // Canonical GUIDs are all distinct.
         let guids: Vec<&str> = [
+            VerbKind::CompressRoot,
+            VerbKind::CompressZipHere,
+            VerbKind::CompressZstHere,
             VerbKind::Compress,
             VerbKind::ArchiveRoot,
             VerbKind::ExtractHere,

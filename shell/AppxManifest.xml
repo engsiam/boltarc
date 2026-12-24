@@ -5,7 +5,7 @@
   This package carries ONLY identity + Explorer context-menu registration;
   the real files (BoltArc.exe, boltarc_shell.dll) stay in the normal
   per-user install folder, which is passed as -ExternalLocation when the
-  package is registered. That is what puts "Compress with BoltArc" in the
+  package is registered. That is what puts the "BoltArc" submenu in the
   Windows 11 FIRST right-click menu instead of "Show more options".
 
   Built and signed in CI by scripts/build-shell-package.ps1 (self-signed
@@ -28,7 +28,7 @@
   <Identity
     Name="INFINISOFT.BoltArc.Shell"
     Publisher="CN=INFINISOFT TECHNOLOGY"
-    Version="0.5.0.0"
+    Version="0.5.1.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
@@ -71,12 +71,13 @@
         </com:Extension>
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
-            <!-- Any file: "Compress with BoltArc" (hidden by the DLL itself
+            <!-- Any file: "BoltArc" submenu — Compress to ZIP here / TAR.ZST
+                 here / Compress with BoltArc… (hidden by the DLL itself
                  when the whole selection is already archives). -->
             <desktop5:ItemType Type="*">
               <desktop5:Verb Id="BoltArcCompress" Clsid="30c7b395-3df9-4746-ba22-d888c80f4eca" />
             </desktop5:ItemType>
-            <!-- Any folder: "Compress with BoltArc". -->
+            <!-- Any folder: same "BoltArc" compress submenu. -->
             <desktop5:ItemType Type="Directory">
               <desktop5:Verb Id="BoltArcCompressFolder" Clsid="30c7b395-3df9-4746-ba22-d888c80f4eca" />
             </desktop5:ItemType>

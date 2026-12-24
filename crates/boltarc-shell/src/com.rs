@@ -2,7 +2,8 @@
 //!
 //! Explorer (via the packaged COM surrogate, dllhost.exe) creates one of
 //! the two root command classes declared in `shell/AppxManifest.xml`:
-//! `Compress` for files/folders and `ArchiveRoot` (a submenu) for archive
+//! `CompressRoot` (a submenu: one-click ZIP/TAR.ZST here, or open the app)
+//! for files/folders and `ArchiveRoot` (a submenu) for archive
 //! files. Invoke launches the sibling `BoltArc.exe` with every selected
 //! path in a single command line.
 
@@ -33,7 +34,10 @@ static LOCKS: AtomicIsize = AtomicIsize::new(0);
 fn guid_u128(kind: VerbKind) -> GUID {
     // Keep in sync with VerbKind::canonical_guid / AppxManifest.xml.
     GUID::from_u128(match kind {
-        VerbKind::Compress => 0x30c7_b395_3df9_4746_ba22_d888_c80f_4eca,
+        VerbKind::CompressRoot => 0x30c7_b395_3df9_4746_ba22_d888_c80f_4eca,
+        VerbKind::CompressZipHere => 0xa1f3_c2d4_5e6b_4a7c_8d9e_0f1a_2b3c_4d5e,
+        VerbKind::CompressZstHere => 0xb2e4_d3c5_6f7a_4b8d_9e0f_1a2b_3c4d_5e6f,
+        VerbKind::Compress => 0xc3d5_e4f6_7a8b_4c9e_af10_2b3c_4d5e_6f70,
         VerbKind::ArchiveRoot => 0x3083_804c_49d4_4caf_888c_4b9a_21db_0c07,
         VerbKind::ExtractHere => 0xe4d4_8a0f_695b_4970_beed_1794_1d92_9eea,
         VerbKind::ExtractToFolder => 0x3660_e52b_c766_4a9a_88f3_9618_6070_8b84,
@@ -195,8 +199,8 @@ impl windows::Win32::UI::Shell::IExplorerCommand_Impl for Command_Impl {
         _ok_to_be_slow: windows::core::BOOL,
     ) -> Result<u32> {
         let state = match self.0 {
-            // Archives get the BoltArc submenu; Compress would be noise.
-            VerbKind::Compress if !compress_visible(&selection_paths(items)) => ECS_HIDDEN,
+            // Archives get the archive submenu; compress would be noise.
+            VerbKind::CompressRoot if !compress_visible(&selection_paths(items)) => ECS_HIDDEN,
             _ => ECS_ENABLED,
         };
         Ok(state.0 as u32)
@@ -208,7 +212,7 @@ impl windows::Win32::UI::Shell::IExplorerCommand_Impl for Command_Impl {
     }
 
     fn GetFlags(&self) -> Result<u32> {
-        let flags = if self.0 == VerbKind::ArchiveRoot {
+        let flags = if matches!(self.0, VerbKind::ArchiveRoot | VerbKind::CompressRoot) {
             ECF_HASSUBCOMMANDS
         } else {
             ECF_DEFAULT
@@ -368,8 +372,8 @@ pub extern "system" fn DllGetClassObject(
     }
     unsafe { *object = std::ptr::null_mut() };
     let kind = unsafe {
-        if *clsid == guid_u128(VerbKind::Compress) {
-            VerbKind::Compress
+        if *clsid == guid_u128(VerbKind::CompressRoot) {
+            VerbKind::CompressRoot
         } else if *clsid == guid_u128(VerbKind::ArchiveRoot) {
             VerbKind::ArchiveRoot
         } else {

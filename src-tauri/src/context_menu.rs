@@ -26,20 +26,50 @@ pub struct Verb {
 
 pub const VERBS: &[Verb] = &[
     Verb {
+        key: r"*\shell\BoltArcCompressZipHere",
+        label: "⚡ Compress to ZIP here",
+        arg: "--compress-zip-here",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"*\shell\BoltArcCompressZstHere",
+        label: "Compress to TAR.ZST here",
+        arg: "--compress-zst-here",
+        placeholder: "%1",
+    },
+    Verb {
         key: r"*\shell\BoltArcCompress",
-        label: "⚡ Compress with BoltArc",
+        label: "Compress with BoltArc…",
         arg: "--compress",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"Directory\shell\BoltArcCompressZipHere",
+        label: "⚡ Compress to ZIP here",
+        arg: "--compress-zip-here",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"Directory\shell\BoltArcCompressZstHere",
+        label: "Compress to TAR.ZST here",
+        arg: "--compress-zst-here",
         placeholder: "%1",
     },
     Verb {
         key: r"Directory\shell\BoltArcCompress",
-        label: "⚡ Compress with BoltArc",
+        label: "Compress with BoltArc…",
         arg: "--compress",
         placeholder: "%1",
     },
     Verb {
+        key: r"Directory\Background\shell\BoltArcCompressZipHere",
+        label: "⚡ Compress this folder to ZIP here",
+        arg: "--compress-zip-here",
+        placeholder: "%V",
+    },
+    Verb {
         key: r"Directory\Background\shell\BoltArcCompress",
-        label: "⚡ Compress this folder with BoltArc",
+        label: "Compress this folder with BoltArc…",
         arg: "--compress",
         placeholder: "%V",
     },
@@ -419,6 +449,18 @@ mod tests {
             .iter()
             .any(|v| v.value == r#""C:\BoltArc.exe" --browse "%1""#));
         assert!(values.iter().any(|v| v.key.ends_with("DefaultIcon")));
+    }
+
+    #[test]
+    fn instant_compress_verbs_exist() {
+        let values = reg_values(r"C:\BoltArc.exe");
+        for arg in ["--compress-zip-here", "--compress-zst-here"] {
+            // Files, folders (and folder background for ZIP).
+            let count = values.iter().filter(|v| v.value.contains(arg)).count();
+            assert!(count >= 2, "{arg} count {count}");
+        }
+        assert!(values.iter().any(|v| v.value == "⚡ Compress to ZIP here"));
+        assert!(values.iter().any(|v| v.value == "Compress with BoltArc…"));
     }
 
     #[test]

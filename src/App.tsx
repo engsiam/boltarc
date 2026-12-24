@@ -8,7 +8,7 @@ import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { t, type Lang, type StringKey } from "./i18n";
 
 const isTauri = "__TAURI_INTERNALS__" in window;
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 
 type View = "compress" | "extract" | "browse" | "search" | "history" | "about";
 type Format = "zip" | "tar.zst" | "tar.gz";
@@ -64,7 +64,14 @@ interface TestReport {
   error: string | null;
 }
 interface LaunchIntent {
-  action: "compress" | "extract" | "browse" | "extract-here" | "extract-to-folder";
+  action:
+    | "compress"
+    | "compress-zip-here"
+    | "compress-zst-here"
+    | "extract"
+    | "browse"
+    | "extract-here"
+    | "extract-to-folder";
   paths: string[];
 }
 interface ContextMenuStatus {
@@ -263,6 +270,12 @@ export default function App() {
   const [win11Menu, setWin11Menu] = useState<Win11MenuStatus | null>(null);
   const [win11Busy, setWin11Busy] = useState(false);
   const [win11Error, setWin11Error] = useState<string | null>(null);
+  // One-click instant compress overlay (progress -> done/error card).
+  const [quickJob, setQuickJob] = useState<null | {
+    format: string;
+    report: OpReport | null;
+    error: string | null;
+  }>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
   const showToast = useCallback((msg: string) => {
@@ -443,12 +456,50 @@ export default function App() {
     [archivePassword, loadArchive, record, showToast, tr]
   );
 
+  const runQuickCompress = useCallback(
+    async (paths: string[], format: "zip" | "tar.zst") => {
+      setQuickJob({ format: format === "zip" ? "ZIP" : "TAR.ZST", report: null, error: null });
+      setBusy(true);
+      setProgress(null);
+      try {
+        const report = await invoke<OpReport>("compress_here", {
+          inputs: paths,
+          format,
+        });
+        setQuickJob({ format: format === "zip" ? "ZIP" : "TAR.ZST", report, error: null });
+        showToast(
+          tr("quickDone", { name: baseName(report.output_path), size: human(report.bytes_out) })
+        );
+        await record(
+          "compress",
+          baseName(report.output_path),
+          `${report.files} files · ${human(report.bytes_in)} → ${human(report.bytes_out)}`,
+          report.output_path
+        );
+      } catch (e) {
+        setQuickJob({
+          format: format === "zip" ? "ZIP" : "TAR.ZST",
+          report: null,
+          error: String(e),
+        });
+      } finally {
+        setBusy(false);
+        setProgress(null);
+      }
+    },
+    [record, showToast, tr]
+  );
+
   // Apply a launch intent: initial launch, or forwarded by a later
   // instance (single-instance aggregation of Explorer multi-select).
   const applyIntent = useCallback(
     async (intent: LaunchIntent | null) => {
       if (!intent || !intent.paths.length) return;
-      if (intent.action === "compress") {
+      if (intent.action === "compress-zip-here") {
+        await runQuickCompress(intent.paths, "zip");
+      } else if (intent.action === "compress-zst-here") {
+        await runQuickCompress(intent.paths, "tar.zst");
+      } else if (intent.action === "compress") {
         setView("compress");
         await addPaths(intent.paths);
       } else if (intent.action === "extract-here") {
@@ -460,7 +511,7 @@ export default function App() {
         await loadArchive(intent.paths[0]);
       }
     },
-    [addPaths, loadArchive, runQuickExtract]
+    [addPaths, loadArchive, runQuickCompress, runQuickExtract]
   );
 
   useEffect(() => {
@@ -1701,6 +1752,60 @@ export default function App() {
             ask.retry(pw);
           }}
         />
+      )}
+      {quickJob && (
+        <div className="modal-backdrop">
+          <div className="card modal quick-card" role="status">
+            <div className="quick-title">
+              {quickJob.report
+                ? tr("quickDone", {
+                    name: baseName(quickJob.report.output_path),
+                    size: human(quickJob.report.bytes_out),
+                  })
+                : quickJob.error
+                  ? tr("quickFailed", { err: quickJob.error })
+                  : tr("quickCompressing", { format: quickJob.format })}
+            </div>
+            {!quickJob.report && !quickJob.error && (
+              <>
+                <div className="progress-track">
+                  <div
+                    className="progress-bar"
+                    style={{
+                      width: `${
+                        progress && progress.bytes_total > 0
+                          ? Math.min(100, (progress.bytes_done / progress.bytes_total) * 100)
+                          : 8
+                      }%`,
+                    }}
+                  />
+                </div>
+                {progress?.current_file && (
+                  <div className="progress-meta">{progress.current_file}</div>
+                )}
+              </>
+            )}
+            <div className="quick-actions">
+              {quickJob.report && (
+                <button
+                  className="btn btn-amber"
+                  onClick={() => void invoke("open_folder", { path: quickJob.report!.output_path })}
+                >
+                  {tr("openFolder")}
+                </button>
+              )}
+              {!quickJob.report && !quickJob.error ? (
+                <button className="btn btn-outline" onClick={() => void invoke("cancel_current")}>
+                  {tr("cancel")}
+                </button>
+              ) : (
+                <button className="btn btn-outline" onClick={() => setQuickJob(null)}>
+                  {tr("close")}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
       {toast && <div className="toast">{toast}</div>}
     </div>

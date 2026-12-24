@@ -347,6 +347,8 @@ tbody tr.selected-row { background: var(--amber-soft); }
   display: flex; align-items: center; justify-content: center; z-index: 60;
 }
 .modal { width: min(420px, 92vw); padding: 24px; }
+.quick-card .quick-title { font-weight: 750; font-size: 15.5px; line-height: 1.5; margin-bottom: 14px; word-break: break-word; }
+.quick-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
 .modal-title { font-weight: 700; font-size: 15.5px; margin-bottom: 16px; line-height: 1.5; }
 .modal input[type="password"], .modal input[type="text"] {
   width: 100%; padding: 11px 13px; border: 1.5px solid var(--border);

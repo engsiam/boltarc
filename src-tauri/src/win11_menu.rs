@@ -67,18 +67,22 @@ pub fn status_script() -> String {
 /// user. The raw tail is kept so nothing is hidden.
 pub fn guidance_for_error(output: &str) -> String {
     let lower = output.to_lowercase();
-    let hint = if lower.contains("0x800b0109") || lower.contains("cert_e_untrustedroot")
+    let hint = if lower.contains("0x800b0109")
+        || lower.contains("cert_e_untrustedroot")
         || lower.contains("certificate") && lower.contains("trust")
     {
         "Windows does not trust the BoltArc certificate yet. It should have been \
          imported automatically - try again, and if a certificate prompt appears, \
          choose to install/trust it for the current user."
-    } else if lower.contains("0x80073cf3") || lower.contains("developer")
-        || lower.contains("sideload") || lower.contains("0x80073d2b")
+    } else if lower.contains("0x80073cf3")
+        || lower.contains("developer")
+        || lower.contains("sideload")
+        || lower.contains("0x80073d2b")
     {
         "Windows blocked sideloading. Open Settings > Privacy & security > \
          For developers, turn ON Developer Mode, then try again."
-    } else if lower.contains("0x80073cf9") || lower.contains("already installed")
+    } else if lower.contains("0x80073cf9")
+        || lower.contains("already installed")
         || lower.contains("same version")
     {
         "An older BoltArc menu package is still registered. Disable the menu, \
@@ -302,10 +306,11 @@ mod tests {
 
     #[test]
     fn guidance_maps_known_failures_to_exact_steps() {
-        assert!(guidance_for_error("Deployment failed 0x800B0109 CERT_E_UNTRUSTEDROOT")
-            .contains("certificate"));
-        assert!(guidance_for_error("error 0x80073CF3 developer mode")
-            .contains("Developer Mode"));
+        assert!(
+            guidance_for_error("Deployment failed 0x800B0109 CERT_E_UNTRUSTEDROOT")
+                .contains("certificate")
+        );
+        assert!(guidance_for_error("error 0x80073CF3 developer mode").contains("Developer Mode"));
         assert!(guidance_for_error("package already installed same version")
             .contains("Disable the menu"));
         assert!(guidance_for_error("Access is denied 0x80070005").contains("denied"));

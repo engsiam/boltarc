@@ -9,7 +9,8 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LaunchIntent {
-    /// "compress" | "extract" | "browse" | "extract-here" | "extract-to-folder"
+    /// "compress" | "compress-zip-here" | "compress-zst-here" | "extract"
+    /// | "browse" | "extract-here" | "extract-to-folder"
     pub action: String,
     pub paths: Vec<String>,
 }
@@ -36,6 +37,8 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Option<LaunchInten
         };
         match flag.as_str() {
             "--compress" => action = Some("compress"),
+            "--compress-zip-here" => action = Some("compress-zip-here"),
+            "--compress-zst-here" => action = Some("compress-zst-here"),
             "--extract" => action = Some("extract"),
             "--browse" | "--open" => action = Some("browse"),
             "--extract-here" => action = Some("extract-here"),
@@ -74,7 +77,8 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Option<LaunchInten
 /// Merge intents that arrived together (Explorer multi-select spawns one
 /// process per file; single-instance forwards each argv to the running
 /// app). Same-action paths combine into one intent, de-duplicated.
-/// Mixed actions: compress wins (collect every path), then extract-here,
+/// Mixed actions: instant one-click compress wins (it must produce ONE
+/// archive), then compress (collect every path), extract-here,
 /// extract-to-folder, and finally the first browse/extract.
 pub fn merge_intents(intents: Vec<LaunchIntent>) -> Option<LaunchIntent> {
     if intents.is_empty() {
@@ -83,7 +87,13 @@ pub fn merge_intents(intents: Vec<LaunchIntent>) -> Option<LaunchIntent> {
     if intents.len() == 1 {
         return intents.into_iter().next();
     }
-    for action in ["compress", "extract-here", "extract-to-folder"] {
+    for action in [
+        "compress-zip-here",
+        "compress-zst-here",
+        "compress",
+        "extract-here",
+        "extract-to-folder",
+    ] {
         let mut paths: Vec<String> = Vec::new();
         for intent in &intents {
             if intent.action == action {
@@ -222,6 +232,36 @@ mod tests {
         assert_eq!(merge_intents(vec![]), None);
         let one = parse(&["--browse", r"D:\a.zip"]).unwrap();
         assert_eq!(merge_intents(vec![one.clone()]), Some(one));
+    }
+
+    #[test]
+    fn instant_compress_args() {
+        assert_eq!(
+            parse(&["--compress-zip-here", r"D:\photos"])
+                .unwrap()
+                .action,
+            "compress-zip-here"
+        );
+        assert_eq!(
+            parse(&["--compress-zst-here", r"D:\a.txt", r"D:\b.txt"])
+                .unwrap()
+                .paths
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn merge_instant_multi_select_one_archive() {
+        // Classic menu multi-select: one process per file, forwarded here.
+        let merged = merge_intents(vec![
+            parse(&["--compress-zip-here", r"D:\a.txt"]).unwrap(),
+            parse(&["--compress-zip-here", r"D:\b.txt"]).unwrap(),
+            parse(&["--compress-zip-here", r"D:\a.txt"]).unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(merged.action, "compress-zip-here");
+        assert_eq!(merged.paths.len(), 2);
     }
 
     #[test]

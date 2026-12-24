@@ -6,7 +6,7 @@
     <DirectoryRef Id="TARGETDIR">
       <Component Id="BoltArcCtx0" Guid="558304C1-FD0E-4FB7-95C8-3519EE8AE52C">
         <RegistryKey Root="HKCU" Key="Software\Classes\*\shell\BoltArcCompress">
-          <RegistryValue Type="string" Value="Compress with BoltArc" KeyPath="yes" />
+          <RegistryValue Type="string" Value="Compress with BoltArc..." KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
           <RegistryKey Key="command">
             <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --compress &quot;%1&quot;" />
@@ -15,7 +15,7 @@
       </Component>
       <Component Id="BoltArcCtx1" Guid="1393F7AC-6CD6-4337-BDA1-C820253DDFB7">
         <RegistryKey Root="HKCU" Key="Software\Classes\Directory\shell\BoltArcCompress">
-          <RegistryValue Type="string" Value="Compress with BoltArc" KeyPath="yes" />
+          <RegistryValue Type="string" Value="Compress with BoltArc..." KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
           <RegistryKey Key="command">
             <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --compress &quot;%1&quot;" />
@@ -24,7 +24,7 @@
       </Component>
       <Component Id="BoltArcCtx2" Guid="955A1661-FE81-4514-AD13-8E040F001B96">
         <RegistryKey Root="HKCU" Key="Software\Classes\Directory\Background\shell\BoltArcCompress">
-          <RegistryValue Type="string" Value="Compress this folder with BoltArc" KeyPath="yes" />
+          <RegistryValue Type="string" Value="Compress this folder with BoltArc..." KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
           <RegistryKey Key="command">
             <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --compress &quot;%V&quot;" />
@@ -220,7 +220,52 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcAssoc" Guid="14C2431C-9DF1-4665-B559-21513988A143">
+      <Component Id="BoltArcCtx24" Guid="14C2431C-9DF1-4665-B559-21513988A143">
+        <RegistryKey Root="HKCU" Key="Software\Classes\*\shell\BoltArcCompressZipHere">
+          <RegistryValue Type="string" Value="Compress to ZIP here" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --compress-zip-here &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcCtx25" Guid="88CC0FE5-F1CC-4C4F-9D43-0A81D9F92236">
+        <RegistryKey Root="HKCU" Key="Software\Classes\*\shell\BoltArcCompressZstHere">
+          <RegistryValue Type="string" Value="Compress to TAR.ZST here" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --compress-zst-here &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcCtx26" Guid="2F613CCC-B5FB-42BE-AB73-F6FB8BB1C0B1">
+        <RegistryKey Root="HKCU" Key="Software\Classes\Directory\shell\BoltArcCompressZipHere">
+          <RegistryValue Type="string" Value="Compress to ZIP here" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --compress-zip-here &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcCtx27" Guid="C0E57A14-68EB-4245-926B-93B9D8BC4F65">
+        <RegistryKey Root="HKCU" Key="Software\Classes\Directory\shell\BoltArcCompressZstHere">
+          <RegistryValue Type="string" Value="Compress to TAR.ZST here" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --compress-zst-here &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcCtx28" Guid="86784762-CA38-48FA-B4B8-25C52DEC39CF">
+        <RegistryKey Root="HKCU" Key="Software\Classes\Directory\Background\shell\BoltArcCompressZipHere">
+          <RegistryValue Type="string" Value="Compress this folder to ZIP here" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --compress-zip-here &quot;%V&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcAssoc" Guid="FF2D1847-27F4-401C-AFA9-28B695D01C56">
         <RegistryKey Root="HKCU" Key="Software\Classes\BoltArc.Archive">
           <RegistryValue Type="string" Value="BoltArc Archive" KeyPath="yes" />
           <RegistryKey Key="DefaultIcon">
@@ -299,6 +344,11 @@
       <ComponentRef Id="BoltArcCtx21" />
       <ComponentRef Id="BoltArcCtx22" />
       <ComponentRef Id="BoltArcCtx23" />
+      <ComponentRef Id="BoltArcCtx24" />
+      <ComponentRef Id="BoltArcCtx25" />
+      <ComponentRef Id="BoltArcCtx26" />
+      <ComponentRef Id="BoltArcCtx27" />
+      <ComponentRef Id="BoltArcCtx28" />
       <ComponentRef Id="BoltArcAssoc" />
     </ComponentGroup>
   </Fragment>

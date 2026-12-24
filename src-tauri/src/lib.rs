@@ -9,6 +9,7 @@ use boltarc_core::{
     SelectionAnalysis, TestReport,
 };
 mod context_menu;
+mod instant;
 mod launch;
 mod win11_menu;
 
@@ -163,6 +164,42 @@ async fn compress_files(
             &token,
         )
         .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// One-click "Compress to ZIP/TAR.ZST here": archive created next to the
+/// selection with an auto-numbered name, no options, never overwriting.
+#[tauri::command]
+async fn compress_here(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    inputs: Vec<String>,
+    format: String,
+) -> Result<OpReport, String> {
+    let token = begin_job(&state);
+    let emitter = progress_emitter(app);
+    let input_paths: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
+    if input_paths.is_empty() {
+        return Err("Nothing selected to compress.".into());
+    }
+    let fmt = parse_format(&format)?;
+    let extension = match fmt {
+        Format::Zip => "zip",
+        Format::TarZst => "tar.zst",
+        _ => return Err("Instant compress supports ZIP and TAR.ZST.".into()),
+    };
+    let output = instant::output_path(&input_paths, extension, |p| p.exists());
+    let options = CompressOptions {
+        format: fmt,
+        level: Level::Balanced,
+        overwrite: false,
+        password: None,
+        split_bytes: None,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        compress(&input_paths, &output, &options, Some(&emitter), &token).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -580,6 +617,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             compress_files,
+            compress_here,
             list_archive,
             extract_archive,
             test_archive,
