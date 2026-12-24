@@ -8,7 +8,7 @@ import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { t, type Lang, type StringKey } from "./i18n";
 
 const isTauri = "__TAURI_INTERNALS__" in window;
-const VERSION = "0.5.1";
+const VERSION = "0.5.2";
 
 type View = "compress" | "extract" | "browse" | "search" | "history" | "about";
 type Format = "zip" | "tar.zst" | "tar.gz";
@@ -270,12 +270,6 @@ export default function App() {
   const [win11Menu, setWin11Menu] = useState<Win11MenuStatus | null>(null);
   const [win11Busy, setWin11Busy] = useState(false);
   const [win11Error, setWin11Error] = useState<string | null>(null);
-  // One-click instant compress overlay (progress -> done/error card).
-  const [quickJob, setQuickJob] = useState<null | {
-    format: string;
-    report: OpReport | null;
-    error: string | null;
-  }>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
   const showToast = useCallback((msg: string) => {
@@ -292,6 +286,11 @@ export default function App() {
     if (!isTauri) return;
     const unlisten = listen<Progress>("boltarc://progress", (e) => setProgress(e.payload));
     invoke<HistoryEntry[]>("get_history").then(setHistory).catch(() => {});
+    // Instant right-click jobs run headless in Rust; refresh history
+    // here when one finishes (main window is never raised for them).
+    const unlistenHistory = listen("boltarc://history", () => {
+      invoke<HistoryEntry[]>("get_history").then(setHistory).catch(() => {});
+    });
     const drop = getCurrentWebview().onDragDropEvent((e) => {
       if (e.payload.type === "over") setDragging(true);
       else if (e.payload.type === "leave") setDragging(false);
@@ -302,6 +301,7 @@ export default function App() {
     });
     return () => {
       void unlisten.then((f) => f());
+      void unlistenHistory.then((f) => f());
       void drop.then((f) => f());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -409,109 +409,23 @@ export default function App() {
     [addPaths, loadArchive, view]
   );
 
-  const runQuickExtract = useCallback(
-    async (archive: string, toFolder: boolean) => {
-      const parent = parentDir(archive);
-      const dest = toFolder ? `${parent}/${archiveStem(archive)}` : parent;
-      setView("extract");
-      setArchivePath(archive);
-      setDestDir(dest);
-      void loadArchive(archive);
-      setBusy(true);
-      setProgress(null);
-      try {
-        const report = await invoke<OpReport>("extract_archive", {
-          archive,
-          dest,
-          overwrite: false,
-          password: archivePassword || null,
-        });
-        setExtractResult(report);
-        showToast(
-          tr("extractedToast", { n: report.files, dest: report.output_path })
-        );
-        await record(
-          "extract",
-          baseName(archive),
-          `${report.files} files · ${human(report.bytes_out)} extracted`,
-          report.output_path
-        );
-      } catch (e) {
-        const msg = String(e);
-        if (/password/i.test(msg)) {
-          setPasswordAsk({
-            retry: (entered) => {
-              setArchivePassword(entered);
-              void runQuickExtract(archive, toFolder);
-            },
-          });
-        } else {
-          showToast(msg);
-        }
-      } finally {
-        setBusy(false);
-        setProgress(null);
-      }
-    },
-    [archivePassword, loadArchive, record, showToast, tr]
-  );
-
-  const runQuickCompress = useCallback(
-    async (paths: string[], format: "zip" | "tar.zst") => {
-      setQuickJob({ format: format === "zip" ? "ZIP" : "TAR.ZST", report: null, error: null });
-      setBusy(true);
-      setProgress(null);
-      try {
-        const report = await invoke<OpReport>("compress_here", {
-          inputs: paths,
-          format,
-        });
-        setQuickJob({ format: format === "zip" ? "ZIP" : "TAR.ZST", report, error: null });
-        showToast(
-          tr("quickDone", { name: baseName(report.output_path), size: human(report.bytes_out) })
-        );
-        await record(
-          "compress",
-          baseName(report.output_path),
-          `${report.files} files · ${human(report.bytes_in)} → ${human(report.bytes_out)}`,
-          report.output_path
-        );
-      } catch (e) {
-        setQuickJob({
-          format: format === "zip" ? "ZIP" : "TAR.ZST",
-          report: null,
-          error: String(e),
-        });
-      } finally {
-        setBusy(false);
-        setProgress(null);
-      }
-    },
-    [record, showToast, tr]
-  );
-
   // Apply a launch intent: initial launch, or forwarded by a later
   // instance (single-instance aggregation of Explorer multi-select).
   const applyIntent = useCallback(
     async (intent: LaunchIntent | null) => {
       if (!intent || !intent.paths.length) return;
-      if (intent.action === "compress-zip-here") {
-        await runQuickCompress(intent.paths, "zip");
-      } else if (intent.action === "compress-zst-here") {
-        await runQuickCompress(intent.paths, "tar.zst");
-      } else if (intent.action === "compress") {
+      // Instant verbs (compress-*-here / extract-here / extract-to-folder)
+      // are executed headless in Rust with only a small progress window;
+      // they never reach this frontend and never raise the main window.
+      if (intent.action === "compress") {
         setView("compress");
         await addPaths(intent.paths);
-      } else if (intent.action === "extract-here") {
-        for (const path of intent.paths) await runQuickExtract(path, false);
-      } else if (intent.action === "extract-to-folder") {
-        for (const path of intent.paths) await runQuickExtract(path, true);
-      } else {
+      } else if (intent.action === "browse" || intent.action === "extract") {
         setView(intent.action === "browse" ? "browse" : "extract");
         await loadArchive(intent.paths[0]);
       }
     },
-    [addPaths, loadArchive, runQuickCompress, runQuickExtract]
+    [addPaths, loadArchive]
   );
 
   useEffect(() => {
@@ -1708,6 +1622,7 @@ export default function App() {
                     {win11Menu.classic_menu ? tr("classicMenuOn") : tr("classicMenuOff")}
                   </p>
                 )}
+                <p className="copyright">{tr("defaultAppHint")}</p>
               </div>
               <div className="card credit-card">
                 <label>{tr("createdBy")}</label>
@@ -1752,60 +1667,6 @@ export default function App() {
             ask.retry(pw);
           }}
         />
-      )}
-      {quickJob && (
-        <div className="modal-backdrop">
-          <div className="card modal quick-card" role="status">
-            <div className="quick-title">
-              {quickJob.report
-                ? tr("quickDone", {
-                    name: baseName(quickJob.report.output_path),
-                    size: human(quickJob.report.bytes_out),
-                  })
-                : quickJob.error
-                  ? tr("quickFailed", { err: quickJob.error })
-                  : tr("quickCompressing", { format: quickJob.format })}
-            </div>
-            {!quickJob.report && !quickJob.error && (
-              <>
-                <div className="progress-track">
-                  <div
-                    className="progress-bar"
-                    style={{
-                      width: `${
-                        progress && progress.bytes_total > 0
-                          ? Math.min(100, (progress.bytes_done / progress.bytes_total) * 100)
-                          : 8
-                      }%`,
-                    }}
-                  />
-                </div>
-                {progress?.current_file && (
-                  <div className="progress-meta">{progress.current_file}</div>
-                )}
-              </>
-            )}
-            <div className="quick-actions">
-              {quickJob.report && (
-                <button
-                  className="btn btn-amber"
-                  onClick={() => void invoke("open_folder", { path: quickJob.report!.output_path })}
-                >
-                  {tr("openFolder")}
-                </button>
-              )}
-              {!quickJob.report && !quickJob.error ? (
-                <button className="btn btn-outline" onClick={() => void invoke("cancel_current")}>
-                  {tr("cancel")}
-                </button>
-              ) : (
-                <button className="btn btn-outline" onClick={() => setQuickJob(null)}>
-                  {tr("close")}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
       )}
       {toast && <div className="toast">{toast}</div>}
     </div>

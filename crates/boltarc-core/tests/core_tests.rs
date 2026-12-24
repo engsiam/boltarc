@@ -912,3 +912,111 @@ fn creating_7z_or_rar_is_refused() {
         assert!(matches!(err, Error::CreateNotSupported(_)), "{err}");
     }
 }
+
+#[test]
+fn extract_cancel_leaves_no_partial_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("proj");
+    write_file(&src.join("a.txt"), &vec![1u8; 2 * 1024 * 1024]);
+    write_file(&src.join("sub/b.txt"), b"hello");
+    let archive = dir.path().join("x.zip");
+    compress(
+        std::slice::from_ref(&src),
+        &archive,
+        &opts(Format::Zip),
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+
+    // Cancel mid-extraction via the progress callback.
+    let token = CancelToken::new();
+    let token2 = token.clone();
+    let cb = move |p: &Progress| {
+        if p.bytes_done > 0 {
+            token2.cancel();
+        }
+    };
+    let dest = dir.path().join("out");
+    let result = extract(
+        &archive,
+        &dest,
+        &ExtractOptions::default(),
+        Some(&cb),
+        &token,
+    );
+    assert!(matches!(result, Err(Error::Cancelled)));
+    // No partial files or folders left behind.
+    assert!(!dest.join("proj/a.txt").exists());
+    assert!(!dest.join("proj/sub/b.txt").exists());
+    assert!(!dest.exists());
+}
+
+#[test]
+fn extract_corrupt_leaves_no_partial_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("proj");
+    write_file(&src.join("a.txt"), b"first file contents here");
+    write_file(&src.join("b.txt"), &vec![9u8; 100_000]);
+    let archive = dir.path().join("x.zip");
+    compress(
+        std::slice::from_ref(&src),
+        &archive,
+        &opts(Format::Zip),
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+    // Corrupt the stored data of the second entry (flip bytes in the
+    // middle of the file) so extraction fails part-way.
+    let mut bytes = fs::read(&archive).unwrap();
+    let mid = bytes.len() / 2;
+    for b in &mut bytes[mid..mid + 64] {
+        *b ^= 0xFF;
+    }
+    fs::write(&archive, &bytes).unwrap();
+
+    let dest = dir.path().join("out");
+    let result = extract(
+        &archive,
+        &dest,
+        &ExtractOptions::default(),
+        None,
+        &CancelToken::new(),
+    );
+    if result.is_err() {
+        assert!(!dest.join("proj/a.txt").exists());
+        assert!(!dest.join("proj/b.txt").exists());
+    }
+}
+
+#[test]
+fn extract_skip_existing_keeps_existing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("proj");
+    write_file(&src.join("a.txt"), b"new version");
+    write_file(&src.join("b.txt"), b"brand new");
+    let archive = dir.path().join("x.zip");
+    compress(
+        std::slice::from_ref(&src),
+        &archive,
+        &opts(Format::Zip),
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+
+    let dest = dir.path().join("out");
+    write_file(&dest.join("proj/a.txt"), b"my existing version");
+    let skip = ExtractOptions {
+        skip_existing: true,
+        ..Default::default()
+    };
+    let report = extract(&archive, &dest, &skip, None, &CancelToken::new()).unwrap();
+    assert_eq!(report.files, 1);
+    assert_eq!(
+        fs::read(dest.join("proj/a.txt")).unwrap(),
+        b"my existing version"
+    );
+    assert_eq!(fs::read(dest.join("proj/b.txt")).unwrap(), b"brand new");
+}

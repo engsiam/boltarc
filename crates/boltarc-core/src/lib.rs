@@ -201,6 +201,9 @@ pub struct CompressOptions {
 #[derive(Debug, Clone)]
 pub struct ExtractOptions {
     pub overwrite: bool,
+    /// Skip entries whose destination already exists (instead of
+    /// failing with AlreadyExists). Ignored when `overwrite` is set.
+    pub skip_existing: bool,
     pub max_total_bytes: u64,
     /// When set, extract only these entries (a folder name extracts
     /// everything under it). `None` extracts the whole archive.
@@ -212,6 +215,7 @@ impl Default for ExtractOptions {
     fn default() -> Self {
         Self {
             overwrite: false,
+            skip_existing: false,
             max_total_bytes: DEFAULT_MAX_EXTRACT_BYTES,
             only: None,
             password: None,
@@ -940,7 +944,66 @@ fn entry_selected(name: &str, only: &Option<Vec<String>>) -> bool {
 
 /// Extract an archive into `dest_dir`. Everything is validated first
 /// (traversal, overwrite, total-size cap) before any file is written.
+/// On cancellation or error, files created by this extraction are
+/// removed again (no partial orphans) — unless `overwrite` was set,
+/// where replaced files cannot be restored and extracted files stay.
 pub fn extract(
+    path: &Path,
+    dest_dir: &Path,
+    options: &ExtractOptions,
+    progress: Option<ProgressFn>,
+    cancel: &CancelToken,
+) -> Result<OpReport> {
+    // Snapshot which destinations already exist, so cleanup only ever
+    // removes files this extraction created.
+    let mut created_files: Vec<PathBuf> = Vec::new();
+    let mut created_dirs: Vec<PathBuf> = Vec::new();
+    if !options.overwrite {
+        if let Ok(info) = list_with_password(path, options.password.as_deref()) {
+            for entry in &info.entries {
+                if !entry_selected(&entry.name, &options.only) {
+                    continue;
+                }
+                if let Ok(rel) = safe_relative_path(&entry.name) {
+                    let dest = dest_dir.join(&rel);
+                    if entry.is_dir {
+                        if !dest.exists() {
+                            created_dirs.push(dest);
+                        }
+                    } else if !dest.exists() {
+                        created_files.push(dest.clone());
+                        let mut parent = dest.parent().map(|p| p.to_path_buf());
+                        while let Some(dir) = parent {
+                            if dir == dest_dir || dir.exists() {
+                                break;
+                            }
+                            created_dirs.push(dir.clone());
+                            parent = dir.parent().map(|p| p.to_path_buf());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let dest_existed = dest_dir.exists();
+    let result = extract_inner(path, dest_dir, options, progress, cancel);
+    if result.is_err() && !options.overwrite {
+        for file in &created_files {
+            let _ = std::fs::remove_file(file);
+        }
+        created_dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+        created_dirs.dedup();
+        for dir in &created_dirs {
+            let _ = std::fs::remove_dir(dir); // only succeeds when empty
+        }
+        if !dest_existed {
+            let _ = std::fs::remove_dir(dest_dir);
+        }
+    }
+    result
+}
+
+fn extract_inner(
     path: &Path,
     dest_dir: &Path,
     options: &ExtractOptions,
@@ -977,7 +1040,7 @@ pub fn extract(
             limit: options.max_total_bytes,
         });
     }
-    if !options.overwrite {
+    if !options.overwrite && !options.skip_existing {
         for entry in &info.entries {
             if entry.is_dir || !entry_selected(&entry.name, &options.only) {
                 continue;
@@ -1021,6 +1084,11 @@ pub fn extract(
                 let dest = dest_dir.join(&rel);
                 if entry.is_dir() {
                     std::fs::create_dir_all(&dest)?;
+                    continue;
+                }
+                if options.skip_existing && !options.overwrite && dest.exists() {
+                    reporter.add_bytes(entry.size());
+                    reporter.file_done();
                     continue;
                 }
                 reporter.set_file(entry.name());
@@ -1076,6 +1144,11 @@ pub fn extract(
                     continue;
                 }
                 if !entry_type.is_file() {
+                    continue;
+                }
+                if options.skip_existing && !options.overwrite && dest.exists() {
+                    reporter.add_bytes(entry.header().size().unwrap_or(0));
+                    reporter.file_done();
                     continue;
                 }
                 reporter.set_file(&name);

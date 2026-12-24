@@ -4,6 +4,40 @@ All notable changes to BoltArc are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.2] — 2026-12-24
+
+### Changed
+- **Instant right-click actions no longer open the main BoltArc
+  window** — "Compress to ZIP/TAR.ZST here" and "Extract Here / to
+  new folder" run headless, WinRAR-style: fast jobs show only a
+  Windows toast ("⚡ photos.zip created (12.4 MB)"); slower jobs show
+  a small standalone progress window (archive name, %, current file,
+  speed/ETA, Cancel) that closes itself on success. If BoltArc is
+  already open, instant actions do not raise or focus it. History is
+  still recorded. Normal launches and "Compress with BoltArc…" are
+  unchanged.
+- **Password-protected archives from right-click** ask for the
+  password in the small progress window only (wrong password retries
+  in the same dialog).
+- **Extract collisions** (file already exists) prompt in the small
+  window: **Replace** / **Skip existing** / Cancel — never a silent
+  overwrite.
+- **Cancel/error cleanup**: cancelling or failing an extraction now
+  removes the partial files it created (no orphans); instant compress
+  already removed its partial archive. Closing the progress window
+  cancels the job.
+- Plain-language errors for locked files ("open in another program"),
+  disk full, permission denied and too-long paths, in instant actions
+  and the main app. The app manifest now opts in to Windows long
+  paths.
+- About explains how to make BoltArc the default for `.zip` if
+  Windows keeps opening it in Explorer. README screenshots refreshed
+  (v0.5.2 badge).
+
+### Notes
+- After updating, re-click **About → "Enable Windows 11 right-click
+  menu"** once (new signed identity package per release).
+
 ## [0.5.1] — 2026-12-24
 
 ### Added

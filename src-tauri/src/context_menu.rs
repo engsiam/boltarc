@@ -482,4 +482,23 @@ mod tests {
                 .value
                 .starts_with(r#""C:\Program Files\BoltArc\BoltArc.exe" --"#)));
     }
+    #[test]
+    fn no_duplicate_verb_keys_or_labels_per_class() {
+        // No duplicates within the same menu: verb keys unique, and
+        // for any one registry class (e.g. *, Directory, .zip) each
+        // label appears at most once.
+        let mut keys = std::collections::HashSet::new();
+        for verb in VERBS {
+            assert!(keys.insert(verb.key), "duplicate verb key {}", verb.key);
+        }
+        let mut seen = std::collections::HashSet::new();
+        for verb in VERBS {
+            let class = verb.key.split(r"\shell\").next().unwrap();
+            assert!(
+                seen.insert((class, verb.label)),
+                "duplicate label {:?} for class {class}",
+                verb.label
+            );
+        }
+    }
 }

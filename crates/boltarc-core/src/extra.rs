@@ -98,6 +98,11 @@ pub(crate) fn extract_7z(
             }
         };
         let dest = dest_dir.join(&rel);
+        if options.skip_existing && !options.overwrite && dest.exists() {
+            reporter.add_bytes(entry.size);
+            reporter.file_done();
+            return Ok(true);
+        }
         if let Some(parent) = dest.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
                 failure = Some(Error::Io(e));
@@ -270,6 +275,12 @@ pub(crate) fn extract_rar(
         }
         let rel = safe_relative_path(&name)?;
         let dest = dest_dir.join(&rel);
+        if options.skip_existing && !options.overwrite && dest.exists() {
+            archive = header.skip().map_err(|e| map_rar(e, password))?;
+            reporter.add_bytes(size);
+            reporter.file_done();
+            continue;
+        }
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
         }

@@ -105,8 +105,12 @@ and current Windows 10).
 - **History** of your recent work, stored only on your PC.
 - **One-click instant ZIP from right-click** — "⚡ Compress to ZIP here"
   (or TAR.ZST) in the BoltArc submenu creates the archive in the same
-  folder immediately, WinRAR-style: progress card, done card with size
-  + Open folder, smart naming, never overwrites.
+  folder immediately, WinRAR-style, **without opening the main
+  window**: fast jobs end with a Windows toast, slower ones show a
+  small progress window (Cancel included) that closes itself.
+  Extract Here works the same way, with small password and
+  replace/skip prompts when needed. Smart naming, never silently
+  overwrites, partial files cleaned up on cancel.
 - **Explorer right-click menu, Windows 11 first level** — enable once in
   About and the "BoltArc" submenu (with icon) is in the FIRST
   right-click menu for files & folders and archives (Extract Here /

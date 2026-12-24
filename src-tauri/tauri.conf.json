@@ -13,6 +13,7 @@
         "minWidth": 980,
         "resizable": true,
         "title": "BoltArc",
+        "visible": false,
         "width": 1180
       }
     ]
@@ -62,5 +63,5 @@
   },
   "identifier": "com.infinisoftech.boltarc",
   "productName": "BoltArc",
-  "version": "0.5.1"
+  "version": "0.5.2"
 }

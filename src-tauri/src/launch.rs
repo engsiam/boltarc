@@ -15,6 +15,37 @@ pub struct LaunchIntent {
     pub paths: Vec<String>,
 }
 
+/// Instant one-click verbs: run headless — the main window must NOT
+/// appear; only a small progress window (and a toast when done).
+pub fn is_instant_action(action: &str) -> bool {
+    matches!(
+        action,
+        "compress-zip-here" | "compress-zst-here" | "extract-here" | "extract-to-folder"
+    )
+}
+
+/// How a launch should present itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchMode {
+    /// Normal launch / options intent: show the main window.
+    Main,
+    /// Instant right-click verb: main window stays hidden.
+    Instant,
+}
+
+pub fn launch_mode(intent: Option<&LaunchIntent>) -> LaunchMode {
+    match intent {
+        Some(intent) if is_instant_action(&intent.action) => LaunchMode::Instant,
+        _ => LaunchMode::Main,
+    }
+}
+
+impl LaunchIntent {
+    pub fn is_instant(&self) -> bool {
+        is_instant_action(&self.action)
+    }
+}
+
 fn is_archive_path(path: &str) -> bool {
     let lower = path.to_lowercase();
     [
@@ -262,6 +293,37 @@ mod tests {
         .unwrap();
         assert_eq!(merged.action, "compress-zip-here");
         assert_eq!(merged.paths.len(), 2);
+    }
+
+    #[test]
+    fn instant_verbs_route_headless() {
+        for flag in [
+            "--compress-zip-here",
+            "--compress-zst-here",
+            "--extract-here",
+            "--extract-to-folder",
+        ] {
+            let intent = parse(&[flag, r"D:\x.zip"]).unwrap();
+            assert!(intent.is_instant(), "{flag}");
+            assert_eq!(launch_mode(Some(&intent)), LaunchMode::Instant, "{flag}");
+        }
+    }
+
+    #[test]
+    fn options_and_normal_launches_show_main() {
+        for args in [
+            vec!["--compress", r"D:\photos"],
+            vec!["--browse", r"D:\x.zip"],
+            vec!["--extract", r"D:\x.zip"],
+            vec![r"D:\x.zip"],  // double-click archive
+            vec![r"D:\photos"], // bare folder
+        ] {
+            let intent = parse(&args).unwrap();
+            assert!(!intent.is_instant(), "{args:?}");
+            assert_eq!(launch_mode(Some(&intent)), LaunchMode::Main, "{args:?}");
+        }
+        // Plain double-click of the app icon: no intent, main window.
+        assert_eq!(launch_mode(None), LaunchMode::Main);
     }
 
     #[test]

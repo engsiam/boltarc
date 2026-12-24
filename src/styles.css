@@ -367,3 +367,43 @@ tbody tr.selected-row { background: var(--amber-soft); }
   .browse-layout { grid-template-columns: 1fr; }
   .preview-card { position: static; }
 }
+
+/* ---------- instant progress window (420x190, no main UI) ---------- */
+.progress-window {
+  height: 100vh; padding: 18px 20px 16px; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--border-strong);
+}
+.progress-window-head {
+  display: flex; align-items: center; gap: 9px; margin-bottom: 14px;
+  user-select: none; cursor: default;
+}
+.progress-window-logo { font-size: 17px; }
+.progress-window-title {
+  font-weight: 750; font-size: 15px; flex: 1; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.progress-window-pct { color: var(--amber-deep); font-weight: 700; }
+.progress-window .progress-track { height: 12px; }
+.progress-window-meta {
+  display: flex; flex-direction: column; gap: 3px; margin-top: 11px;
+  color: var(--muted); font-size: 12.5px; min-height: 34px;
+}
+.progress-window-file {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--ink-soft);
+}
+.progress-window-error {
+  color: var(--red); font-size: 13.5px; line-height: 1.55; flex: 1;
+  overflow: auto; word-break: break-word;
+}
+.progress-window-actions {
+  display: flex; justify-content: flex-end; margin-top: auto; padding-top: 10px;
+}
+.progress-window-prompt { color: var(--ink-soft); font-size: 13.5px; line-height: 1.55; word-break: break-all; }
+.progress-window-wrong { color: var(--red); font-weight: 600; }
+.progress-window-input {
+  margin-top: 12px; width: 100%; padding: 10px 12px; border: 1.5px solid var(--border);
+  border-radius: 10px; background: var(--paper); outline: none; color: inherit;
+}
+.progress-window-input:focus { border-color: var(--amber); }
+.progress-window-actions { gap: 8px; }
