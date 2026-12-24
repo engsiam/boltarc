@@ -867,7 +867,7 @@ pub fn list_with_password(path: &Path, password: Option<&str>) -> Result<Archive
             let file = File::open(path)?;
             let mut archive = zip::ZipArchive::new(file)?;
             for i in 0..archive.len() {
-                let entry = archive.by_index(i)?;
+                let entry = archive.by_index_raw(i)?;
                 if entry.encrypted() {
                     encrypted = true;
                 }
@@ -1248,7 +1248,9 @@ pub fn read_entry(
             let temp = extra::extract_entry_rar_to_temp(path, entry_name, password)?;
             let mut file = File::open(&temp)?;
             let mut out = Vec::new();
-            file.by_ref().take(max_bytes + 1).read_to_end(&mut out)?;
+            Read::by_ref(&mut file)
+                .take(max_bytes + 1)
+                .read_to_end(&mut out)?;
             let truncated = out.len() as u64 > max_bytes;
             out.truncate(max_bytes as usize);
             return Ok((out, truncated));

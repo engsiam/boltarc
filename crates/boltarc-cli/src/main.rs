@@ -19,7 +19,7 @@ use std::time::Instant;
 #[command(
     name = "boltarc",
     version,
-    about = "BoltArc — fast, free, open-source archiving (ZIP / TAR.ZST / TAR.GZ)",
+    about = "BoltArc — fast, free, open-source archiving (ZIP / TAR.ZST / TAR.GZ, extract 7Z / RAR)",
     long_about = "BoltArc by Md. Shohrab Hossain / INFINISOFT TECHNOLOGY. \
                   No ads, no nagware, MIT licensed. https://github.com/engsiam/boltarc"
 )]
@@ -83,6 +83,12 @@ enum Command {
         /// Replace the output file if it exists
         #[arg(long)]
         overwrite: bool,
+        /// AES-256 password (ZIP only)
+        #[arg(long)]
+        password: Option<String>,
+        /// Split into parts of this many MiB (name.zip.001, .002, …)
+        #[arg(long)]
+        split_mb: Option<u64>,
     },
     /// Extract an archive
     Extract {
@@ -96,11 +102,29 @@ enum Command {
         /// Safety cap on total extracted size, in MiB
         #[arg(long)]
         max_size_mb: Option<u64>,
+        /// Password for encrypted archives
+        #[arg(long)]
+        password: Option<String>,
     },
     /// List archive contents without extracting
-    List { archive: PathBuf },
+    List {
+        archive: PathBuf,
+        #[arg(long)]
+        password: Option<String>,
+    },
     /// Verify archive integrity (CRC / read-through)
-    Test { archive: PathBuf },
+    Test {
+        archive: PathBuf,
+        #[arg(long)]
+        password: Option<String>,
+    },
+    /// Search filenames inside every archive in a folder
+    Search {
+        /// Folder to scan (recursively)
+        folder: PathBuf,
+        /// Filename substring to find
+        query: String,
+    },
     /// Print the SHA-256 of a file
     Sha256 { file: PathBuf },
     /// Benchmark every format/level against your own files (nothing is kept)
@@ -160,6 +184,8 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
             format,
             level,
             overwrite,
+            password,
+            split_mb,
         } => {
             let format = match format {
                 Some(f) => f.into(),
@@ -178,7 +204,8 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
                     format,
                     level: level.into(),
                     overwrite,
-                    ..Default::default()
+                    password,
+                    split_bytes: split_mb.map(|mb| mb * 1024 * 1024),
                 },
                 Some(&printer),
                 &CancelToken::new(),
@@ -200,6 +227,7 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
             dest,
             overwrite,
             max_size_mb,
+            password,
         } => {
             let printer = progress_printer();
             let report = extract(
@@ -210,6 +238,7 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
                     max_total_bytes: max_size_mb
                         .map(|mb| mb * 1024 * 1024)
                         .unwrap_or(DEFAULT_MAX_EXTRACT_BYTES),
+                    password,
                     ..Default::default()
                 },
                 Some(&printer),
@@ -234,9 +263,9 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
             );
             Ok(0)
         }
-        Command::List { archive } => {
+        Command::List { archive, password } => {
             use std::fmt::Write as _;
-            let info = list(&archive)?;
+            let info = list_with_password(&archive, password.as_deref())?;
             for warning in &info.warnings {
                 eprintln!("⚠ {warning}");
             }
@@ -272,8 +301,8 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
             let _ = std::io::stdout().write_all(out.as_bytes());
             Ok(0)
         }
-        Command::Test { archive } => {
-            let report = test(&archive)?;
+        Command::Test { archive, password } => {
+            let report = test_with_password(&archive, password.as_deref())?;
             if report.ok {
                 println!(
                     "✓ OK — {} files, {} verified",
@@ -288,6 +317,25 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
                 );
                 Ok(1)
             }
+        }
+        Command::Search { folder, query } => {
+            let result = search_archives(&folder, &query)?;
+            for hit in &result.hits {
+                println!(
+                    "{:>12}  {}  in {}",
+                    human_bytes(hit.size),
+                    hit.entry,
+                    hit.archive
+                );
+            }
+            eprintln!(
+                "{} match(es) · {} archives indexed · {} entries · {} skipped",
+                result.hits.len(),
+                result.archives_indexed,
+                result.entries_indexed,
+                result.skipped
+            );
+            Ok(0)
         }
         Command::Sha256 { file } => {
             println!("{}  {}", sha256_file(&file)?, file.display());

@@ -179,7 +179,7 @@ pub(crate) fn read_entry_7z(
                 entry_reader
                     .take(max_bytes + 1)
                     .read_to_end(&mut out)
-                    .map_err(sevenz_rust2::Error::Io)?;
+                    .map_err(|e| sevenz_rust2::Error::Io(e, "read entry".into()))?;
                 let truncated = out.len() as u64 > max_bytes;
                 out.truncate(max_bytes as usize);
                 found = Some((out, truncated));

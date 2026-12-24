@@ -499,7 +499,8 @@ fn format_detection() {
         Some(Format::TarZst)
     );
     assert_eq!(Format::from_path(Path::new("a.tgz")), Some(Format::TarGz));
-    assert_eq!(Format::from_path(Path::new("a.rar")), None);
+    assert_eq!(Format::from_path(Path::new("a.rar")), Some(Format::Rar));
+    assert_eq!(Format::from_path(Path::new("a.7z")), Some(Format::SevenZip));
 }
 
 #[test]

@@ -4,6 +4,23 @@ All notable changes to BoltArc are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — 2026-12-24
+
+### Added
+- **Password-protected ZIP (AES-256)** — set a password when compressing
+  to ZIP; opening/extracting/testing a locked archive asks for it, with
+  a clear wrong-password error. CLI: `--password`.
+- **7z and RAR extraction** — list, browse, preview, test and extract
+  `.7z` / `.rar` archives (extraction only; RAR creation is proprietary
+  and never implemented). Right-click entries and file associations
+  cover them too.
+- **Split archives** — split into 10/100/700 MB or custom-size parts
+  (`name.zip.001`, `.002`, …); opening the `.001` part joins and
+  extracts automatically. CLI: `--split-mb`.
+- **Search inside archives** — pick a folder, BoltArc indexes every
+  archive in it and finds filenames instantly, showing which archive
+  contains each match; click to open it in Browse. CLI: `boltarc search`.
+
 ## [0.2.0] — 2026-12-24
 
 ### Added
@@ -58,3 +75,5 @@ First public release. 🎉
 [0.1.1]: https://github.com/engsiam/boltarc/releases/tag/v0.1.1
 
 [0.2.0]: https://github.com/engsiam/boltarc/releases/tag/v0.2.0
+
+[0.3.0]: https://github.com/engsiam/boltarc/releases/tag/v0.3.0

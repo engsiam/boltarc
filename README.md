@@ -58,7 +58,11 @@ and current Windows 10).
 
 - **Compress** files & folders (drag-and-drop) to ZIP, TAR.ZST or TAR.GZ
   with Fast / Balanced / Max levels, live speed + ETA, and cancellation.
-- **Extract** ZIP, TAR, TAR.GZ and TAR.ZST with pre-flight safety checks.
+- **Extract** ZIP, TAR, TAR.GZ, TAR.ZST, **7z and RAR** with pre-flight
+  safety checks (extraction only for 7z/RAR).
+- **Password-protected ZIP (AES-256)**, **split archives**
+  (`name.zip.001` parts, auto-join on open), and **search inside
+  archives** — find which archive in a folder contains a file.
 - **Browse** any archive without extracting: sizes, packed sizes, ratios,
   instant filtering.
 - **Verify** integrity (CRC / read-through) and compute **SHA-256**
@@ -84,7 +88,8 @@ and current Windows 10).
 | TAR.ZST | ✅ | ✅ | Multithreaded zstd — fastest, smallest |
 | TAR.GZ | ✅ | ✅ | Classic gzip compatibility |
 | TAR | ✅ | ✅ | Uncompressed container |
-| RAR | — | 🔜 research | RAR *creation* is proprietary and will never be implemented; extraction is on the roadmap |
+| 7Z | — | ✅ | Extraction only |
+| RAR | — | ✅ | RAR *creation* is proprietary and will never be implemented; extraction supported |
 
 ## Benchmarks (honest ones)
 
@@ -157,10 +162,10 @@ React UI. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full tour.
 
 ## Roadmap
 
-- [ ] 7z extraction
-- [ ] RAR extraction research (creation is proprietary — never)
-- [ ] Password-protected ZIP (AES)
-- [ ] Split archives (multi-volume)
+- [x] 7z extraction (v0.3.0)
+- [x] RAR extraction (v0.3.0; creation is proprietary — never)
+- [x] Password-protected ZIP AES-256 (v0.3.0)
+- [x] Split archives (v0.3.0)
 - [x] Windows Explorer context menu + file associations (v0.1.1–v0.2.0)
 - [x] Dark theme (v0.2.0)
 - [x] Translations — Bengali first 🇧🇩 (v0.2.0)
