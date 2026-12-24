@@ -33,6 +33,15 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      # Windows 11 first-level right-click menu payload: builds
+      # boltarc_shell.dll, packs + signs the sparse identity package
+      # (self-signed cert generated here in CI, private key never
+      # committed) into src-tauri/shell-payload, replacing the committed
+      # placeholders so the installers bundle the real files.
+      - name: Build Windows 11 shell menu payload
+        shell: pwsh
+        run: ./scripts/build-shell-package.ps1
+
       - name: Build app and create GitHub Release (NSIS + MSI)
         uses: tauri-apps/tauri-action@v0
         env:
@@ -47,8 +56,11 @@ jobs:
             The standalone `boltarc-cli-windows-x64.zip` contains the `boltarc.exe` command-line tool.
 
             ZIP · TAR.ZST (multithreaded zstd) · TAR.GZ — compress, extract, browse, verify.
-            Right-click any file or folder in Explorer: “⚡ Compress with BoltArc”
-            (Windows 11: under “Show more options”). See CHANGELOG for what's new.
+            Right-click any file or folder in Explorer: “⚡ Compress with BoltArc”.
+            Windows 11 FIRST menu: install, open BoltArc → About →
+            “Enable Windows 11 right-click menu” (one click; trusts the bundled
+            INFINISOFT certificate for your user, no admin). Archives get a
+            “BoltArc” submenu. See CHANGELOG for what's new.
             No ads, no nagware, MIT licensed.
 
             By Md. Shohrab Hossain / INFINISOFT TECHNOLOGY — https://infinisoftech.com
@@ -66,3 +78,7 @@ jobs:
         run: |
           Compress-Archive -Path target/release/boltarc.exe -DestinationPath boltarc-cli-windows-x64.zip
           gh release upload "${{ github.ref_name }}" boltarc-cli-windows-x64.zip --clobber
+          # Windows 11 menu payload also as standalone downloads (the
+          # installer already bundles them; these are for manual setup
+          # with scripts/install-win11-menu.ps1).
+          gh release upload "${{ github.ref_name }}" src-tauri/shell-payload/BoltArc-shell.msix src-tauri/shell-payload/BoltArc.cer scripts/install-win11-menu.ps1 --clobber

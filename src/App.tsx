@@ -8,7 +8,7 @@ import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { t, type Lang, type StringKey } from "./i18n";
 
 const isTauri = "__TAURI_INTERNALS__" in window;
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 
 type View = "compress" | "extract" | "browse" | "search" | "history" | "about";
 type Format = "zip" | "tar.zst" | "tar.gz";
@@ -70,6 +70,12 @@ interface LaunchIntent {
 interface ContextMenuStatus {
   supported: boolean;
   enabled: boolean;
+}
+interface Win11MenuStatus {
+  supported: boolean;
+  win11_enabled: boolean;
+  payload_present: boolean;
+  classic_menu: boolean;
 }
 interface HistoryEntry {
   kind: string;
@@ -254,6 +260,9 @@ export default function App() {
 
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuStatus | null>(null);
+  const [win11Menu, setWin11Menu] = useState<Win11MenuStatus | null>(null);
+  const [win11Busy, setWin11Busy] = useState(false);
+  const [win11Error, setWin11Error] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
   const showToast = useCallback((msg: string) => {
@@ -457,6 +466,7 @@ export default function App() {
   useEffect(() => {
     if (!isTauri) return;
     invoke<ContextMenuStatus>("context_menu_status").then(setCtxMenu).catch(() => {});
+    invoke<Win11MenuStatus>("win11_menu_status").then(setWin11Menu).catch(() => {});
     invoke<LaunchIntent | null>("take_initial_intent")
       .then((intent) => applyIntent(intent))
       .catch(() => {});
@@ -479,6 +489,39 @@ export default function App() {
       showToast(next.enabled ? tr("menuAddedToast") : tr("menuRemovedToast"));
     } catch (e) {
       showToast(tr("menuError", { err: String(e) }));
+    }
+  }
+
+  async function toggleWin11Menu() {
+    if (!isTauri || !win11Menu || win11Busy) return;
+    setWin11Busy(true);
+    setWin11Error(null);
+    try {
+      const next = await invoke<Win11MenuStatus>("set_win11_menu", {
+        enabled: !win11Menu.win11_enabled,
+      });
+      setWin11Menu(next);
+      showToast(next.win11_enabled ? tr("win11MenuToastOn") : tr("win11MenuToastOff"));
+    } catch (e) {
+      setWin11Error(String(e));
+    } finally {
+      setWin11Busy(false);
+    }
+  }
+
+  async function toggleClassicMenu() {
+    if (!isTauri || !win11Menu || win11Busy) return;
+    setWin11Busy(true);
+    setWin11Error(null);
+    try {
+      const next = await invoke<Win11MenuStatus>("set_classic_menu", {
+        enabled: !win11Menu.classic_menu,
+      });
+      setWin11Menu(next);
+    } catch (e) {
+      setWin11Error(String(e));
+    } finally {
+      setWin11Busy(false);
     }
   }
 
@@ -1564,6 +1607,54 @@ export default function App() {
                         ? tr("menuAdded")
                         : tr("menuNotAdded")
                       : tr("menuWindowsOnly")}
+                  </p>
+                )}
+              </div>
+              <div className="card credit-card">
+                <label>{tr("explorer")}</label>
+                <strong className="credit-name">{tr("win11Menu")}</strong>
+                <span>{tr("win11MenuDesc")}</span>
+                <div className="credit-links">
+                  <button
+                    className="btn btn-dark"
+                    disabled={!isTauri || !win11Menu?.supported || win11Busy}
+                    onClick={toggleWin11Menu}
+                  >
+                    {win11Busy
+                      ? tr("win11Working")
+                      : win11Menu?.win11_enabled
+                        ? tr("disableWin11Menu")
+                        : tr("enableWin11Menu")}
+                  </button>
+                </div>
+                {win11Menu && (
+                  <p className="copyright">
+                    {!win11Menu.supported
+                      ? tr("menuWindowsOnly")
+                      : win11Menu.win11_enabled
+                        ? tr("win11MenuOn")
+                        : win11Menu.payload_present
+                          ? tr("win11MenuOff")
+                          : tr("win11MenuMissing")}
+                  </p>
+                )}
+                {win11Error && (
+                  <p className="copyright" style={{ whiteSpace: "pre-wrap" }}>{win11Error}</p>
+                )}
+                <strong className="credit-name">{tr("classicMenu")}</strong>
+                <span>{tr("classicMenuDesc")}</span>
+                <div className="credit-links">
+                  <button
+                    className="btn"
+                    disabled={!isTauri || !win11Menu?.supported || win11Busy}
+                    onClick={toggleClassicMenu}
+                  >
+                    {win11Menu?.classic_menu ? tr("classicMenuOffBtn") : tr("classicMenuOnBtn")}
+                  </button>
+                </div>
+                {win11Menu?.supported && (
+                  <p className="copyright">
+                    {win11Menu.classic_menu ? tr("classicMenuOn") : tr("classicMenuOff")}
                   </p>
                 )}
               </div>

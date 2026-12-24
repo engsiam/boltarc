@@ -20,3 +20,10 @@ Thumbs.db
 *.tar.gz
 *.tar.zst
 !docs/*.png
+
+# Windows 11 shell payload: generated+signed in CI, never commit real files
+# (the committed copies are text placeholders for local builds)
+src-tauri/shell-payload/*.dll
+src-tauri/shell-payload/*.msix
+src-tauri/shell-payload/*.cer
+*.pfx

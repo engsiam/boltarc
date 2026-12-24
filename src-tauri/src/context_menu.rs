@@ -10,8 +10,8 @@
 //! `.tar.zst` are covered by their final extension (`.gz` / `.zst`).
 //!
 //! Note: on Windows 11, classic registry verbs appear under
-//! "Show more options" (Shift+F10) — the top-level menu needs a sparse
-//! MSIX package, which is future work.
+//! "Show more options" (Shift+F10). The FIRST-level menu is handled by
+//! the sparse MSIX package + boltarc_shell.dll (see `win11_menu`).
 
 use serde::Serialize;
 

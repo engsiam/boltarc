@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  BoltArc sparse (external-location) identity package.
+
+  This package carries ONLY identity + Explorer context-menu registration;
+  the real files (BoltArc.exe, boltarc_shell.dll) stay in the normal
+  per-user install folder, which is passed as -ExternalLocation when the
+  package is registered. That is what puts "Compress with BoltArc" in the
+  Windows 11 FIRST right-click menu instead of "Show more options".
+
+  Built and signed in CI by scripts/build-shell-package.ps1 (self-signed
+  certificate generated per release, publisher CN=INFINISOFT TECHNOLOGY;
+  the private key is never committed). Identity Name/Publisher and the
+  Application Id must match the msix element embedded in boltarc_shell.dll
+  (crates/boltarc-shell/boltarc-shell.manifest), and the CLSIDs must match
+  crates/boltarc-shell/src/lib.rs.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  IgnorableNamespaces="uap uap10 rescap com desktop4 desktop5">
+
+  <Identity
+    Name="INFINISOFT.BoltArc.Shell"
+    Publisher="CN=INFINISOFT TECHNOLOGY"
+    Version="0.5.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>BoltArc</DisplayName>
+    <PublisherDisplayName>INFINISOFT TECHNOLOGY</PublisherDisplayName>
+    <Logo>Assets\Square150x150Logo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+
+  <Applications>
+    <Application Id="BoltArc" Executable="BoltArc.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements
+        AppListEntry="none"
+        DisplayName="BoltArc"
+        Description="Fast, free, open-source archive manager"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer AppId="97f05306-1bb6-4e86-ad51-be5a5df0ab01" DisplayName="BoltArc Shell Extension">
+              <com:Class Id="30c7b395-3df9-4746-ba22-d888c80f4eca" Path="boltarc_shell.dll" ThreadingModel="STA" />
+              <com:Class Id="3083804c-49d4-4caf-888c-4b9a21db0c07" Path="boltarc_shell.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <!-- Any file: "Compress with BoltArc" (hidden by the DLL itself
+                 when the whole selection is already archives). -->
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="BoltArcCompress" Clsid="30c7b395-3df9-4746-ba22-d888c80f4eca" />
+            </desktop5:ItemType>
+            <!-- Any folder: "Compress with BoltArc". -->
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="BoltArcCompressFolder" Clsid="30c7b395-3df9-4746-ba22-d888c80f4eca" />
+            </desktop5:ItemType>
+            <!-- Archives: "BoltArc" submenu (Extract Here / Extract to new
+                 folder / Open with BoltArc). .tar.gz and .tar.zst match
+                 through their final extension, like the classic menu. -->
+            <desktop5:ItemType Type=".zip">
+              <desktop5:Verb Id="BoltArcArchiveZip" Clsid="3083804c-49d4-4caf-888c-4b9a21db0c07" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".tar">
+              <desktop5:Verb Id="BoltArcArchiveTar" Clsid="3083804c-49d4-4caf-888c-4b9a21db0c07" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".tgz">
+              <desktop5:Verb Id="BoltArcArchiveTgz" Clsid="3083804c-49d4-4caf-888c-4b9a21db0c07" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".gz">
+              <desktop5:Verb Id="BoltArcArchiveGz" Clsid="3083804c-49d4-4caf-888c-4b9a21db0c07" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".zst">
+              <desktop5:Verb Id="BoltArcArchiveZst" Clsid="3083804c-49d4-4caf-888c-4b9a21db0c07" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".7z">
+              <desktop5:Verb Id="BoltArcArchive7z" Clsid="3083804c-49d4-4caf-888c-4b9a21db0c07" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type=".rar">
+              <desktop5:Verb Id="BoltArcArchiveRar" Clsid="3083804c-49d4-4caf-888c-4b9a21db0c07" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

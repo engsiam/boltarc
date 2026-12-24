@@ -32,6 +32,15 @@ jobs:
         if: matrix.os == 'windows-latest'
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
+      # Windows 11 first-level menu: build the IExplorerCommand DLL,
+      # validate shell/AppxManifest.xml with MakeAppx, sign the sparse
+      # package with a throwaway CI certificate. (Explorer runtime
+      # behaviour itself can only be verified on a real Windows 11 PC.)
+      - name: Shell extension + sparse package (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: ./scripts/build-shell-package.ps1 -OutDir "$env:RUNNER_TEMP\boltarc-shell-payload"
+
   frontend:
     name: Frontend build
     runs-on: ubuntu-latest

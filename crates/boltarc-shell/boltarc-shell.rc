@@ -1,0 +1,5 @@
+// BoltArc shell extension resources.
+// 2 = ISOLATIONAWARE_MANIFEST_RESOURCE_ID (DLL manifest with msix identity)
+// 1 ICON = BoltArc icon, used by GetIcon fallback ("boltarc_shell.dll,0")
+2 24 "boltarc-shell.manifest"
+1 ICON "..\\..\\src-tauri\\icons\\icon.ico"

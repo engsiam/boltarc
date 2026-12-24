@@ -137,5 +137,9 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; Remove the Windows 11 first-menu identity package if it was enabled
+  ; in About (best effort, per-user, no admin). The trusted certificate
+  ; is left in the user's store; it only identifies INFINISOFT packages.
+  nsExec::ExecToLog 'powershell -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "Get-AppxPackage -Name INFINISOFT.BoltArc.Shell | Remove-AppxPackage"'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 !macroend

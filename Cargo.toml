@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/boltarc-core", "crates/boltarc-cli"]
+members = ["crates/boltarc-core", "crates/boltarc-cli", "crates/boltarc-shell"]
 exclude = ["src-tauri"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 authors = ["Md. Shohrab Hossain / INFINISOFT TECHNOLOGY"]
 license = "MIT"

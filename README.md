@@ -53,17 +53,36 @@ opposite:
 | `BoltArc_*_x64-setup.exe` | **Recommended.** Per-user installer, no admin rights needed. |
 | `BoltArc_*_x64_en-US.msi` | MSI installer for managed/enterprise deployment. |
 | `boltarc-cli-windows-x64.zip` | Standalone `boltarc.exe` command-line tool. |
+| `BoltArc-shell.msix` + `BoltArc.cer` | Windows 11 first-menu identity package + its public certificate (already bundled in the installer; standalone copies for manual setup). |
 
 Get them from the [latest release](https://github.com/engsiam/boltarc/releases/latest).
 Requires Windows 10/11 (64-bit) with WebView2 (preinstalled on Windows 11
 and current Windows 10).
 
-> **Windows 11 right-click menu:** BoltArc entries live under
-> **"Show more options"** (or Shift+F10). First-level menu entries need a
-> signed sparse MSIX package with package identity, which would break the
-> simple per-user installer — so the classic menu is a deliberate choice
-> for now, not an oversight. Installing over an older version keeps your
-> settings; the menu can be toggled anytime in About.
+> **Windows 11 FIRST right-click menu (v0.5.0+):** install BoltArc, open
+> it, go to **About → "Enable Windows 11 right-click menu"**. One click —
+> no admin — and **"Compress with BoltArc"** (with the BoltArc icon) sits
+> directly in the first right-click menu, no "Show more options" step.
+> Archives get a **"BoltArc" submenu**: Extract Here / Extract to new
+> folder / Open with BoltArc. Selecting many files passes them all to one
+> BoltArc window.
+>
+> How it works, honestly: Windows 11 only allows first-menu entries from
+> apps with package identity, so enabling trusts the bundled
+> **INFINISOFT TECHNOLOGY** certificate for your user account and
+> registers a tiny signed identity package (`BoltArc-shell.msix`, a
+> sparse MSIX built in CI with a self-signed certificate generated per
+> release — the private key is never committed) pointing at your install
+> folder. Nothing is enabled silently; disable it anytime in About, and
+> uninstalling BoltArc removes the registration. If the entries don't
+> appear immediately, restart Explorer or sign out/in. If Windows blocks
+> registration, BoltArc shows the exact step (usually Settings → Privacy
+> & security → For developers → Developer Mode). The classic menu under
+> "Show more options" keeps working either way, and About also has an
+> optional **classic-menu-everywhere** toggle (default off).
+>
+> BoltArc itself is unsigned, so SmartScreen may warn on first run of the
+> installer ("More info → Run anyway") — same as before.
 
 ## Features
 
@@ -79,10 +98,13 @@ and current Windows 10).
 - **Verify** integrity (CRC / read-through) and compute **SHA-256**
   checksums.
 - **History** of your recent work, stored only on your PC.
-- **Explorer right-click menu** — "⚡ Compress with BoltArc" on any file
-  or folder, "⚡ Extract Here" / "⚡ Extract to new folder" on archives
-  (per-user, no admin; toggle in About; on Windows 11 under
-  "Show more options"). Double-clicking an archive opens it in Browse.
+- **Explorer right-click menu, Windows 11 first level** — enable once in
+  About and "Compress with BoltArc" (with icon) is in the FIRST
+  right-click menu for files & folders; archives get a "BoltArc" submenu
+  (Extract Here / Extract to new folder / Open with BoltArc). The
+  classic entries under "Show more options" remain as a fallback, plus
+  an optional classic-menu-everywhere toggle. Double-clicking an archive
+  opens it in Browse.
 - **Browse like a folder** — breadcrumb navigation, multi-select
   extract, drag files straight out to Explorer, and preview images,
   text/code and PDF without extracting.

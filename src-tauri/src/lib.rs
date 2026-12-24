@@ -10,6 +10,7 @@ use boltarc_core::{
 };
 mod context_menu;
 mod launch;
+mod win11_menu;
 
 use launch::LaunchIntent;
 use serde::{Deserialize, Serialize};
@@ -488,6 +489,32 @@ fn set_context_menu(enabled: bool) -> Result<context_menu::ContextMenuStatus, St
     context_menu::set_enabled(enabled)
 }
 
+#[tauri::command]
+async fn win11_menu_status() -> win11_menu::Win11MenuStatus {
+    tauri::async_runtime::spawn_blocking(win11_menu::status)
+        .await
+        .unwrap_or(win11_menu::Win11MenuStatus {
+            supported: false,
+            win11_enabled: false,
+            payload_present: false,
+            classic_menu: false,
+        })
+}
+
+#[tauri::command]
+async fn set_win11_menu(enabled: bool) -> Result<win11_menu::Win11MenuStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || win11_menu::set_win11(enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_classic_menu(enabled: bool) -> Result<win11_menu::Win11MenuStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || win11_menu::set_classic(enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Buffer a forwarded intent and flush the merged result after a short
 /// quiet window, so selecting 20 files in Explorer opens ONE BoltArc
 /// window with all 20 listed — not 20 windows.
@@ -573,7 +600,10 @@ pub fn run() {
             analyze_selection_cmd,
             take_initial_intent,
             context_menu_status,
-            set_context_menu
+            set_context_menu,
+            win11_menu_status,
+            set_win11_menu,
+            set_classic_menu
         ])
         .run(tauri::generate_context!())
         .expect("error while running BoltArc");

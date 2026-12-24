@@ -4,6 +4,33 @@ All notable changes to BoltArc are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] — 2026-12-24
+
+### Added
+- **Windows 11 FIRST-level right-click menu** — "Compress with BoltArc"
+  (with the BoltArc icon) directly in the first right-click menu for
+  files & folders, no "Show more options" step; archives
+  (.zip/.tar/.tgz/.tar.gz/.tar.zst/.7z/.rar) get a "BoltArc" submenu:
+  Extract Here / Extract to new folder / Open with BoltArc. All selected
+  paths go to one BoltArc invocation. Implemented as a Rust
+  `IExplorerCommand` COM shell extension (`boltarc_shell.dll`) plus a
+  signed sparse MSIX identity package, bundled in the installer.
+  Enable/disable in **About → "Enable Windows 11 right-click menu"**
+  (trusts the bundled self-signed INFINISOFT TECHNOLOGY certificate for
+  the current user and registers the package; no admin, nothing silent;
+  uninstall removes the registration). Standalone `BoltArc-shell.msix`,
+  `BoltArc.cer` and `install-win11-menu.ps1` are on the release page for
+  manual setup.
+- **Classic-menu fallback toggle** in About (default OFF): makes
+  Windows 11 show the old full menu immediately; undo anytime.
+
+### Notes
+- The identity package is signed in CI with a self-signed certificate
+  generated per release (publisher CN=INFINISOFT TECHNOLOGY); the
+  private key is never committed. If Windows blocks registration,
+  BoltArc shows the exact fix (certificate trust / Developer Mode).
+- BoltArc remains unsigned for SmartScreen ("More info → Run anyway").
+
 ## [0.4.0] — 2026-12-24
 
 ### Added
@@ -100,4 +127,5 @@ First public release. 🎉
 
 [0.3.0]: https://github.com/engsiam/boltarc/releases/tag/v0.3.0
 
+[0.5.0]: https://github.com/engsiam/boltarc/releases/tag/v0.5.0
 [0.4.0]: https://github.com/engsiam/boltarc/releases/tag/v0.4.0
