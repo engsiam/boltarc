@@ -3,9 +3,10 @@
 //! shared with the `boltarc` CLI.
 
 use boltarc_core::{
-    compress, detect_format, extract, human_bytes, list, read_entry, sha256_entry, sha256_file,
-    test, ArchiveInfo, CancelToken, CompressOptions, ExtractOptions, Format, Level, OpReport,
-    Progress, TestReport,
+    analyze_selection, compress, detect_format, extract, human_bytes, list_with_password,
+    read_entry, search_archives, sha256_entry, sha256_file, test_with_password, ArchiveInfo,
+    CancelToken, CompressOptions, ExtractOptions, Format, Level, OpReport, Progress, SearchResult,
+    SelectionAnalysis, TestReport,
 };
 mod context_menu;
 mod launch;
@@ -138,7 +139,6 @@ async fn compress_files(
     password: Option<String>,
     split_mb: Option<u64>,
 ) -> Result<OpReport, String> {
-    let _ = (&password, &split_mb); // wired up in v0.3
     let token = begin_job(&state);
     let emitter = progress_emitter(app);
     let input_paths: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
@@ -146,7 +146,8 @@ async fn compress_files(
         format: parse_format(&format)?,
         level: parse_level(&level),
         overwrite,
-        ..Default::default()
+        password: password.filter(|p| !p.is_empty()),
+        split_bytes: split_mb.filter(|mb| *mb > 0).map(|mb| mb * 1024 * 1024),
     };
     tauri::async_runtime::spawn_blocking(move || {
         compress(
@@ -164,9 +165,8 @@ async fn compress_files(
 
 #[tauri::command]
 async fn list_archive(path: String, password: Option<String>) -> Result<ArchiveInfo, String> {
-    let _ = &password;
     tauri::async_runtime::spawn_blocking(move || {
-        list(&PathBuf::from(path)).map_err(|e| e.to_string())
+        list_with_password(&PathBuf::from(path), password.as_deref()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -181,7 +181,6 @@ async fn extract_archive(
     overwrite: bool,
     password: Option<String>,
 ) -> Result<OpReport, String> {
-    let _ = &password;
     let token = begin_job(&state);
     let emitter = progress_emitter(app);
     tauri::async_runtime::spawn_blocking(move || {
@@ -190,6 +189,7 @@ async fn extract_archive(
             &PathBuf::from(dest),
             &ExtractOptions {
                 overwrite,
+                password: password.filter(|p| !p.is_empty()),
                 ..Default::default()
             },
             Some(&emitter),
@@ -203,9 +203,8 @@ async fn extract_archive(
 
 #[tauri::command]
 async fn test_archive(path: String, password: Option<String>) -> Result<TestReport, String> {
-    let _ = &password;
     tauri::async_runtime::spawn_blocking(move || {
-        test(&PathBuf::from(path)).map_err(|e| e.to_string())
+        test_with_password(&PathBuf::from(path), password.as_deref()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -231,7 +230,6 @@ async fn extract_selected(
     overwrite: bool,
     password: Option<String>,
 ) -> Result<OpReport, String> {
-    let _ = &password;
     let token = begin_job(&state);
     let emitter = progress_emitter(app);
     tauri::async_runtime::spawn_blocking(move || {
@@ -241,6 +239,7 @@ async fn extract_selected(
             &ExtractOptions {
                 overwrite,
                 only: Some(entries),
+                password: password.filter(|p| !p.is_empty()),
                 ..Default::default()
             },
             Some(&emitter),
@@ -292,10 +291,14 @@ async fn preview_entry(
     max_bytes: u64,
     password: Option<String>,
 ) -> Result<EntryPreview, String> {
-    let _ = &password;
     tauri::async_runtime::spawn_blocking(move || {
-        let (bytes, truncated) =
-            read_entry(&PathBuf::from(archive), &entry, max_bytes).map_err(|e| e.to_string())?;
+        let (bytes, truncated) = read_entry(
+            &PathBuf::from(archive),
+            &entry,
+            max_bytes,
+            password.as_deref(),
+        )
+        .map_err(|e| e.to_string())?;
         Ok(EntryPreview {
             base64: base64_encode(&bytes),
             truncated,
@@ -311,9 +314,9 @@ async fn entry_sha256(
     entry: String,
     password: Option<String>,
 ) -> Result<String, String> {
-    let _ = &password;
     tauri::async_runtime::spawn_blocking(move || {
-        sha256_entry(&PathBuf::from(archive), &entry).map_err(|e| e.to_string())
+        sha256_entry(&PathBuf::from(archive), &entry, password.as_deref())
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -327,7 +330,6 @@ async fn prepare_entry_file(
     entry: String,
     password: Option<String>,
 ) -> Result<String, String> {
-    let _ = &password;
     tauri::async_runtime::spawn_blocking(move || {
         let dir = std::env::temp_dir().join("boltarc-drag");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -337,6 +339,7 @@ async fn prepare_entry_file(
             &ExtractOptions {
                 overwrite: true,
                 only: Some(vec![entry.clone()]),
+                password: password.filter(|p| !p.is_empty()),
                 ..Default::default()
             },
             None,
@@ -344,6 +347,25 @@ async fn prepare_entry_file(
         )
         .map_err(|e| e.to_string())?;
         Ok(dir.join(&entry).to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn search_archives_cmd(folder: String, query: String) -> Result<SearchResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        search_archives(&PathBuf::from(folder), &query).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn analyze_selection_cmd(paths: Vec<String>) -> Result<SelectionAnalysis, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        analyze_selection(&paths).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -489,6 +511,8 @@ pub fn run() {
             preview_entry,
             entry_sha256,
             prepare_entry_file,
+            search_archives_cmd,
+            analyze_selection_cmd,
             take_initial_intent,
             context_menu_status,
             set_context_menu

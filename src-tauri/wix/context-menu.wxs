@@ -77,6 +77,24 @@
         </RegistryKey>
       </Component>
       <Component Id="BoltArcCtx8" Guid="D156FAF6-C51A-42BE-BFB7-4126109A5838">
+        <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtract">
+          <RegistryValue Type="string" Value="Extract with BoltArc" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --extract &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcCtx9" Guid="45015CD5-EFBE-4170-9423-850157E89E53">
+        <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtract">
+          <RegistryValue Type="string" Value="Extract with BoltArc" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --extract &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcCtx10" Guid="EC1107CC-A754-4AEA-B034-9D0B7ACD3282">
         <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\BoltArcExtractHere">
           <RegistryValue Type="string" Value="Extract Here" KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
@@ -85,7 +103,7 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcCtx9" Guid="45015CD5-EFBE-4170-9423-850157E89E53">
+      <Component Id="BoltArcCtx11" Guid="3FC42561-083B-45FA-B2CF-41322E568348">
         <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\BoltArcExtractHere">
           <RegistryValue Type="string" Value="Extract Here" KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
@@ -94,7 +112,7 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcCtx10" Guid="EC1107CC-A754-4AEA-B034-9D0B7ACD3282">
+      <Component Id="BoltArcCtx12" Guid="467FD819-E084-463F-A064-260A73C0D69E">
         <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\BoltArcExtractHere">
           <RegistryValue Type="string" Value="Extract Here" KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
@@ -103,7 +121,7 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcCtx11" Guid="3FC42561-083B-45FA-B2CF-41322E568348">
+      <Component Id="BoltArcCtx13" Guid="307EC052-79F1-41E0-8D9D-BFDE5EACA87D">
         <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\BoltArcExtractHere">
           <RegistryValue Type="string" Value="Extract Here" KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
@@ -112,7 +130,7 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcCtx12" Guid="467FD819-E084-463F-A064-260A73C0D69E">
+      <Component Id="BoltArcCtx14" Guid="D539A774-9E45-4685-9A81-628A90E9DA42">
         <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtractHere">
           <RegistryValue Type="string" Value="Extract Here" KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
@@ -121,7 +139,25 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcCtx13" Guid="307EC052-79F1-41E0-8D9D-BFDE5EACA87D">
+      <Component Id="BoltArcCtx15" Guid="E0CD79E3-B756-4FC7-BDAD-EF89FA0B7A60">
+        <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtractHere">
+          <RegistryValue Type="string" Value="Extract Here" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --extract-here &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcCtx16" Guid="325507B9-7714-425A-8626-DA1238D49586">
+        <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtractHere">
+          <RegistryValue Type="string" Value="Extract Here" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --extract-here &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcCtx17" Guid="C9E7B4B5-B8CF-48FB-ADE5-5B80A56C1B43">
         <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\BoltArcExtractToFolder">
           <RegistryValue Type="string" Value="Extract to new folder" KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
@@ -130,7 +166,7 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcCtx14" Guid="D539A774-9E45-4685-9A81-628A90E9DA42">
+      <Component Id="BoltArcCtx18" Guid="72BC4CC3-EFEA-4F60-BCE2-6497D7ACF3DA">
         <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\BoltArcExtractToFolder">
           <RegistryValue Type="string" Value="Extract to new folder" KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
@@ -139,7 +175,7 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcCtx15" Guid="E0CD79E3-B756-4FC7-BDAD-EF89FA0B7A60">
+      <Component Id="BoltArcCtx19" Guid="19DC809C-9728-4EBD-ACE5-120312FE599D">
         <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\BoltArcExtractToFolder">
           <RegistryValue Type="string" Value="Extract to new folder" KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
@@ -148,7 +184,7 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcCtx16" Guid="325507B9-7714-425A-8626-DA1238D49586">
+      <Component Id="BoltArcCtx20" Guid="848BD1A7-8371-4174-8B8F-983ABDC53379">
         <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\BoltArcExtractToFolder">
           <RegistryValue Type="string" Value="Extract to new folder" KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
@@ -157,7 +193,7 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcCtx17" Guid="C9E7B4B5-B8CF-48FB-ADE5-5B80A56C1B43">
+      <Component Id="BoltArcCtx21" Guid="687DCCE3-6C3E-417B-A728-C8C32395F0F2">
         <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtractToFolder">
           <RegistryValue Type="string" Value="Extract to new folder" KeyPath="yes" />
           <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
@@ -166,7 +202,25 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
-      <Component Id="BoltArcAssoc" Guid="72BC4CC3-EFEA-4F60-BCE2-6497D7ACF3DA">
+      <Component Id="BoltArcCtx22" Guid="A256B659-C802-411D-89EA-622E8CF43394">
+        <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtractToFolder">
+          <RegistryValue Type="string" Value="Extract to new folder" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --extract-to-folder &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcCtx23" Guid="D5130A2D-D48C-4191-BEF8-382F9C7EE312">
+        <RegistryKey Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtractToFolder">
+          <RegistryValue Type="string" Value="Extract to new folder" KeyPath="yes" />
+          <RegistryValue Type="string" Name="Icon" Value="&quot;[INSTALLDIR]BoltArc.exe&quot;,0" />
+          <RegistryKey Key="command">
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]BoltArc.exe&quot; --extract-to-folder &quot;%1&quot;" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+      <Component Id="BoltArcAssoc" Guid="14C2431C-9DF1-4665-B559-21513988A143">
         <RegistryKey Root="HKCU" Key="Software\Classes\BoltArc.Archive">
           <RegistryValue Type="string" Value="BoltArc Archive" KeyPath="yes" />
           <RegistryKey Key="DefaultIcon">
@@ -206,6 +260,18 @@
             <RegistryValue Type="string" Name="BoltArc.Archive" Value="" />
           </RegistryKey>
         </RegistryKey>
+        <RegistryKey Root="HKCU" Key="Software\Classes\.7z">
+          <RegistryValue Type="string" Value="BoltArc.Archive" />
+          <RegistryKey Key="OpenWithProgids">
+            <RegistryValue Type="string" Name="BoltArc.Archive" Value="" />
+          </RegistryKey>
+        </RegistryKey>
+        <RegistryKey Root="HKCU" Key="Software\Classes\.rar">
+          <RegistryValue Type="string" Value="BoltArc.Archive" />
+          <RegistryKey Key="OpenWithProgids">
+            <RegistryValue Type="string" Name="BoltArc.Archive" Value="" />
+          </RegistryKey>
+        </RegistryKey>
       </Component>
     </DirectoryRef>
     <ComponentGroup Id="BoltArcContextMenu">
@@ -227,6 +293,12 @@
       <ComponentRef Id="BoltArcCtx15" />
       <ComponentRef Id="BoltArcCtx16" />
       <ComponentRef Id="BoltArcCtx17" />
+      <ComponentRef Id="BoltArcCtx18" />
+      <ComponentRef Id="BoltArcCtx19" />
+      <ComponentRef Id="BoltArcCtx20" />
+      <ComponentRef Id="BoltArcCtx21" />
+      <ComponentRef Id="BoltArcCtx22" />
+      <ComponentRef Id="BoltArcCtx23" />
       <ComponentRef Id="BoltArcAssoc" />
     </ComponentGroup>
   </Fragment>

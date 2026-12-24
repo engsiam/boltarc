@@ -9,7 +9,7 @@ VERBS = [
     (r"Directory\shell\BoltArcCompress", "⚡ Compress with BoltArc", "--compress", "%1"),
     (r"Directory\Background\shell\BoltArcCompress", "⚡ Compress this folder with BoltArc", "--compress", "%V"),
 ]
-EXTS = [".zip", ".tar", ".tgz", ".gz", ".zst"]
+EXTS = [".zip", ".tar", ".tgz", ".gz", ".zst", ".7z", ".rar"]
 for ext in EXTS:
     VERBS.append((rf"SystemFileAssociations\{ext}\shell\BoltArcExtract", "⚡ Extract with BoltArc", "--extract", "%1"))
 for ext in EXTS:

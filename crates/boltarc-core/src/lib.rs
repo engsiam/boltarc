@@ -14,6 +14,8 @@
 //! - A configurable cap on total extracted size guards against zip bombs,
 //!   and extreme compression ratios surface as warnings.
 
+mod extra;
+
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -59,6 +61,16 @@ pub enum Error {
     DuplicateName(String),
     #[error("operation cancelled")]
     Cancelled,
+    #[error("password required: this archive is password-protected")]
+    PasswordRequired,
+    #[error("wrong password for this archive")]
+    WrongPassword,
+    #[error("creating {0} archives is not supported (extraction only)")]
+    CreateNotSupported(String),
+    #[error("7z error: {0}")]
+    SevenZip(String),
+    #[error("RAR error: {0}")]
+    Rar(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -71,6 +83,8 @@ pub enum Format {
     TarZst,
     TarGz,
     Tar,
+    SevenZip,
+    Rar,
 }
 
 impl Format {
@@ -80,6 +94,8 @@ impl Format {
             Format::TarZst => "tar.zst",
             Format::TarGz => "tar.gz",
             Format::Tar => "tar",
+            Format::SevenZip => "7z",
+            Format::Rar => "rar",
         }
     }
     pub fn label(&self) -> &'static str {
@@ -88,6 +104,8 @@ impl Format {
             Format::TarZst => "TAR.ZST",
             Format::TarGz => "TAR.GZ",
             Format::Tar => "TAR",
+            Format::SevenZip => "7Z",
+            Format::Rar => "RAR",
         }
     }
     /// Infer the format from a file name's extension, if recognizable.
@@ -101,6 +119,10 @@ impl Format {
             Some(Format::Zip)
         } else if name.ends_with(".tar") {
             Some(Format::Tar)
+        } else if name.ends_with(".7z") {
+            Some(Format::SevenZip)
+        } else if name.ends_with(".rar") {
+            Some(Format::Rar)
         } else {
             None
         }
@@ -112,7 +134,7 @@ pub fn detect_format(path: &Path) -> Result<Format> {
     if let Some(f) = Format::from_path(path) {
         return Ok(f);
     }
-    let mut buf = [0u8; 6];
+    let mut buf = [0u8; 8];
     let mut file = File::open(path)?;
     let n = file.read(&mut buf)?;
     let magic = &buf[..n];
@@ -122,6 +144,10 @@ pub fn detect_format(path: &Path) -> Result<Format> {
         Ok(Format::TarZst)
     } else if magic.starts_with(&[0x1f, 0x8b]) {
         Ok(Format::TarGz)
+    } else if magic.starts_with(&[0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]) {
+        Ok(Format::SevenZip)
+    } else if magic.starts_with(&[0x52, 0x61, 0x72, 0x21, 0x1a, 0x07]) {
+        Ok(Format::Rar)
     } else {
         Err(Error::UnsupportedFormat(path.display().to_string()))
     }
@@ -165,6 +191,11 @@ pub struct CompressOptions {
     pub format: Format,
     pub level: Level,
     pub overwrite: bool,
+    /// AES-256 password (ZIP only).
+    pub password: Option<String>,
+    /// Split the finished archive into parts of this many bytes
+    /// (`name.zip.001`, `.002`, …). Joining is automatic on open.
+    pub split_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -174,6 +205,7 @@ pub struct ExtractOptions {
     /// When set, extract only these entries (a folder name extracts
     /// everything under it). `None` extracts the whole archive.
     pub only: Option<Vec<String>>,
+    pub password: Option<String>,
 }
 
 impl Default for ExtractOptions {
@@ -182,6 +214,7 @@ impl Default for ExtractOptions {
             overwrite: false,
             max_total_bytes: DEFAULT_MAX_EXTRACT_BYTES,
             only: None,
+            password: None,
         }
     }
 }
@@ -332,6 +365,7 @@ pub struct ArchiveInfo {
     /// archive_size / total_size as a percentage (lower = smaller archive).
     pub ratio_percent: Option<f64>,
     pub warnings: Vec<String>,
+    pub encrypted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -484,12 +518,23 @@ pub fn compress(
             std::fs::create_dir_all(parent)?;
         }
     }
+    if matches!(options.format, Format::SevenZip | Format::Rar) {
+        return Err(Error::CreateNotSupported(
+            options.format.label().to_string(),
+        ));
+    }
+    if options.password.is_some() && options.format != Format::Zip {
+        return Err(Error::UnsupportedFormat(
+            "password protection is available for ZIP".to_string(),
+        ));
+    }
     let reporter = Reporter::new(total_bytes, file_count, progress);
     let result = match options.format {
         Format::Zip => compress_zip(&items, output, options, &reporter, cancel),
         Format::TarZst | Format::TarGz | Format::Tar => {
             compress_tar(&items, output, options, &reporter, cancel)
         }
+        Format::SevenZip | Format::Rar => unreachable!("guarded above"),
     };
     if let Err(e) = result {
         let _ = std::fs::remove_file(output);
@@ -500,16 +545,108 @@ pub fn compress(
     }
     reporter.finish();
     let bytes_out = std::fs::metadata(output).map(|m| m.len()).unwrap_or(0);
+    let mut output_path = output.display().to_string();
+    let mut warnings = Vec::new();
+    if let Some(part_bytes) = options.split_bytes.filter(|b| *b > 0) {
+        if bytes_out > part_bytes {
+            let parts = split_file(output, part_bytes)?;
+            std::fs::remove_file(output)?;
+            warnings.push(format!(
+                "Split into {} parts ({} each). Open the .001 part to extract.",
+                parts.len(),
+                human_bytes(part_bytes)
+            ));
+            output_path = parts[0].display().to_string();
+        }
+    }
     Ok(OpReport {
-        output_path: output.display().to_string(),
+        output_path,
         files: file_count,
         bytes_in: total_bytes,
         bytes_out,
         elapsed_ms: started.elapsed().as_millis() as u64,
         ratio_percent: ratio(bytes_out, total_bytes),
         skipped_links: 0,
-        warnings: Vec::new(),
+        warnings,
     })
+}
+
+/// Split a file into `name.001`, `name.002`, … parts. Returns part paths.
+pub fn split_file(path: &Path, part_bytes: u64) -> Result<Vec<PathBuf>> {
+    let mut src = io::BufReader::with_capacity(COPY_BUFFER, File::open(path)?);
+    let mut parts = Vec::new();
+    let mut index = 1u32;
+    let mut buf = vec![0u8; COPY_BUFFER];
+    loop {
+        let part_path = PathBuf::from(format!("{}.{:03}", path.display(), index));
+        let mut out = io::BufWriter::with_capacity(COPY_BUFFER, File::create(&part_path)?);
+        let mut written = 0u64;
+        while written < part_bytes {
+            let want = ((part_bytes - written) as usize).min(COPY_BUFFER);
+            let n = src.read(&mut buf[..want])?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])?;
+            written += n as u64;
+        }
+        out.flush()?;
+        if written == 0 {
+            std::fs::remove_file(&part_path)?;
+            break;
+        }
+        parts.push(part_path);
+        index += 1;
+        if written < part_bytes {
+            break;
+        }
+    }
+    Ok(parts)
+}
+
+/// If `path` is the first part of a split archive (`name.zip.001`),
+/// join all parts into a temp file and return its path. Otherwise
+/// returns the path unchanged.
+pub fn effective_path(path: &Path) -> Result<PathBuf> {
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if !name.to_lowercase().ends_with(".001") {
+        return Ok(path.to_path_buf());
+    }
+    let base = &name[..name.len() - 4];
+    if Format::from_path(Path::new(base)).is_none() {
+        return Ok(path.to_path_buf());
+    }
+    let dir = std::env::temp_dir().join("boltarc-join");
+    std::fs::create_dir_all(&dir)?;
+    let joined = dir.join(base);
+    // Reuse a fresh-enough join: same total size as the parts.
+    let mut parts = Vec::new();
+    let mut total = 0u64;
+    for i in 1..1000u32 {
+        let part = PathBuf::from(format!("{}.{:03}", path.with_file_name(base).display(), i));
+        match std::fs::metadata(&part) {
+            Ok(m) => {
+                total += m.len();
+                parts.push(part);
+            }
+            Err(_) => break,
+        }
+    }
+    if parts.len() < 2 {
+        return Ok(path.to_path_buf());
+    }
+    if std::fs::metadata(&joined).map(|m| m.len()).unwrap_or(0) != total {
+        let mut out = io::BufWriter::with_capacity(COPY_BUFFER, File::create(&joined)?);
+        for part in &parts {
+            let mut src = io::BufReader::with_capacity(COPY_BUFFER, File::open(part)?);
+            io::copy(&mut src, &mut out)?;
+        }
+        out.flush()?;
+    }
+    Ok(joined)
 }
 
 fn ratio(out: u64, input: u64) -> Option<f64> {
@@ -553,6 +690,10 @@ fn compress_zip(
         if method == zip::CompressionMethod::Deflated {
             opts = opts.compression_level(Some(options.level.zip_level()));
         }
+        let opts = match &options.password {
+            Some(pw) if !pw.is_empty() => opts.with_aes_encryption(zip::AesMode::Aes256, pw),
+            _ => opts,
+        };
         writer.start_file(&item.arc_name, opts)?;
         let mut src = File::open(&item.source)?;
         loop {
@@ -711,15 +852,25 @@ fn ratio_warnings(total_size: u64, archive_size: u64) -> Vec<String> {
 
 /// List an archive's contents without extracting anything.
 pub fn list(path: &Path) -> Result<ArchiveInfo> {
+    list_with_password(path, None)
+}
+
+pub fn list_with_password(path: &Path, password: Option<&str>) -> Result<ArchiveInfo> {
+    let effective = effective_path(path)?;
+    let path = effective.as_path();
     let format = detect_format(path)?;
     let archive_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let mut entries = Vec::new();
+    let mut encrypted = false;
     match format {
         Format::Zip => {
             let file = File::open(path)?;
             let mut archive = zip::ZipArchive::new(file)?;
             for i in 0..archive.len() {
                 let entry = archive.by_index(i)?;
+                if entry.encrypted() {
+                    encrypted = true;
+                }
                 entries.push(ArchiveEntry {
                     name: entry.name().to_string(),
                     size: entry.size(),
@@ -727,6 +878,16 @@ pub fn list(path: &Path) -> Result<ArchiveInfo> {
                     is_dir: entry.is_dir(),
                 });
             }
+        }
+        Format::SevenZip => {
+            let (list, enc) = extra::list_7z(path, password)?;
+            entries = list;
+            encrypted = enc;
+        }
+        Format::Rar => {
+            let (list, enc) = extra::list_rar(path, password)?;
+            entries = list;
+            encrypted = enc;
         }
         _ => {
             let reader = open_tar_reader(path, format)?;
@@ -753,7 +914,15 @@ pub fn list(path: &Path) -> Result<ArchiveInfo> {
         total_size,
         archive_size,
         ratio_percent: ratio(archive_size, total_size),
+        encrypted,
     })
+}
+
+fn map_zip_password(e: zip::result::ZipError) -> Error {
+    match e {
+        zip::result::ZipError::InvalidPassword => Error::WrongPassword,
+        other => Error::Zip(other),
+    }
 }
 
 fn entry_selected(name: &str, only: &Option<Vec<String>>) -> bool {
@@ -779,9 +948,20 @@ pub fn extract(
     cancel: &CancelToken,
 ) -> Result<OpReport> {
     let started = Instant::now();
+    let effective = effective_path(path)?;
+    let path = effective.as_path();
     let format = detect_format(path)?;
     let archive_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let info = list(path)?;
+    let info = list_with_password(path, options.password.as_deref())?;
+    if info.encrypted
+        && options
+            .password
+            .as_deref()
+            .map(|p| p.is_empty())
+            .unwrap_or(true)
+    {
+        return Err(Error::PasswordRequired);
+    }
 
     // Pre-scan: validate every entry before writing a single byte.
     let mut total: u64 = 0;
@@ -828,7 +1008,12 @@ pub fn extract(
                 if cancel.is_cancelled() {
                     return Err(Error::Cancelled);
                 }
-                let mut entry = archive.by_index(i)?;
+                let mut entry = match &options.password {
+                    Some(pw) if !pw.is_empty() => archive
+                        .by_index_decrypt(i, pw.as_bytes())
+                        .map_err(|e| map_zip_password(e))?,
+                    _ => archive.by_index(i)?,
+                };
                 if !entry_selected(entry.name(), &options.only) {
                     continue;
                 }
@@ -858,6 +1043,12 @@ pub fn extract(
                 extracted_files += 1;
                 reporter.file_done();
             }
+        }
+        Format::SevenZip => {
+            extracted_files = extra::extract_7z(path, dest_dir, options, &reporter, cancel)?;
+        }
+        Format::Rar => {
+            extracted_files = extra::extract_rar(path, dest_dir, options, &reporter, cancel)?;
         }
         _ => {
             let reader = open_tar_reader(path, format)?;
@@ -925,7 +1116,34 @@ pub fn extract(
 /// Verify archive integrity by reading every entry end-to-end
 /// (ZIP CRCs are validated by the reader).
 pub fn test(path: &Path) -> Result<TestReport> {
+    test_with_password(path, None)
+}
+
+pub fn test_with_password(path: &Path, password: Option<&str>) -> Result<TestReport> {
+    let effective = effective_path(path)?;
+    let path = effective.as_path();
     let format = detect_format(path)?;
+    if matches!(format, Format::SevenZip | Format::Rar) {
+        let outcome = if format == Format::SevenZip {
+            extra::test_7z(path, password)
+        } else {
+            extra::test_rar(path, password)
+        };
+        return Ok(match outcome {
+            Ok((entries, bytes)) => TestReport {
+                ok: true,
+                entries,
+                bytes_checked: bytes,
+                error: None,
+            },
+            Err(e) => TestReport {
+                ok: false,
+                entries: 0,
+                bytes_checked: 0,
+                error: Some(e.to_string()),
+            },
+        });
+    }
     let mut entries = 0u64;
     let mut bytes = 0u64;
     let mut buf = vec![0u8; COPY_BUFFER];
@@ -938,7 +1156,12 @@ pub fn test(path: &Path) -> Result<TestReport> {
                 let file = File::open(path).map_err(|e| e.to_string())?;
                 let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
                 for i in 0..archive.len() {
-                    let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+                    let mut entry = match password {
+                        Some(pw) if !pw.is_empty() => archive
+                            .by_index_decrypt(i, pw.as_bytes())
+                            .map_err(|e| map_zip_password(e).to_string())?,
+                        _ => archive.by_index(i).map_err(|e| e.to_string())?,
+                    };
                     if entry.is_dir() {
                         continue;
                     }
@@ -1010,8 +1233,28 @@ pub fn test(path: &Path) -> Result<TestReport> {
 
 /// Read one entry's bytes (for previews), capped at `max_bytes`.
 /// Returns the bytes and whether they were truncated.
-pub fn read_entry(path: &Path, entry_name: &str, max_bytes: u64) -> Result<(Vec<u8>, bool)> {
+pub fn read_entry(
+    path: &Path,
+    entry_name: &str,
+    max_bytes: u64,
+    password: Option<&str>,
+) -> Result<(Vec<u8>, bool)> {
+    let effective = effective_path(path)?;
+    let path = effective.as_path();
     let format = detect_format(path)?;
+    match format {
+        Format::SevenZip => return extra::read_entry_7z(path, entry_name, max_bytes, password),
+        Format::Rar => {
+            let temp = extra::extract_entry_rar_to_temp(path, entry_name, password)?;
+            let mut file = File::open(&temp)?;
+            let mut out = Vec::new();
+            file.by_ref().take(max_bytes + 1).read_to_end(&mut out)?;
+            let truncated = out.len() as u64 > max_bytes;
+            out.truncate(max_bytes as usize);
+            return Ok((out, truncated));
+        }
+        _ => {}
+    }
     let mut out = Vec::new();
     let mut truncated = false;
     let mut take = |reader: &mut dyn Read, out: &mut Vec<u8>| -> Result<bool> {
@@ -1027,9 +1270,14 @@ pub fn read_entry(path: &Path, entry_name: &str, max_bytes: u64) -> Result<(Vec<
         Format::Zip => {
             let file = File::open(path)?;
             let mut archive = zip::ZipArchive::new(file)?;
-            let mut entry = archive
-                .by_name(entry_name)
-                .map_err(|_| Error::UnsupportedFormat(format!("entry not found: {entry_name}")))?;
+            let mut entry = match password {
+                Some(pw) if !pw.is_empty() => archive
+                    .by_name_decrypt(entry_name, pw.as_bytes())
+                    .map_err(map_zip_password)?,
+                _ => archive.by_name(entry_name).map_err(|_| {
+                    Error::UnsupportedFormat(format!("entry not found: {entry_name}"))
+                })?,
+            };
             truncated = take(&mut entry, &mut out)?;
         }
         _ => {
@@ -1056,8 +1304,23 @@ pub fn read_entry(path: &Path, entry_name: &str, max_bytes: u64) -> Result<(Vec<
 }
 
 /// SHA-256 of one entry inside an archive, hex-encoded (streamed).
-pub fn sha256_entry(path: &Path, entry_name: &str) -> Result<String> {
+pub fn sha256_entry(path: &Path, entry_name: &str, password: Option<&str>) -> Result<String> {
+    let effective = effective_path(path)?;
+    let path = effective.as_path();
     let format = detect_format(path)?;
+    match format {
+        Format::SevenZip => {
+            let (bytes, _) = extra::read_entry_7z(path, entry_name, u64::MAX, password)?;
+            let mut hasher = Sha256::new();
+            hasher.update(&bytes);
+            return Ok(format!("{:x}", hasher.finalize()));
+        }
+        Format::Rar => {
+            let temp = extra::extract_entry_rar_to_temp(path, entry_name, password)?;
+            return sha256_file(&temp);
+        }
+        _ => {}
+    }
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; COPY_BUFFER];
     let mut hash_reader = |reader: &mut dyn Read, hasher: &mut Sha256| -> Result<()> {
@@ -1074,9 +1337,14 @@ pub fn sha256_entry(path: &Path, entry_name: &str) -> Result<String> {
         Format::Zip => {
             let file = File::open(path)?;
             let mut archive = zip::ZipArchive::new(file)?;
-            let mut entry = archive
-                .by_name(entry_name)
-                .map_err(|_| Error::UnsupportedFormat(format!("entry not found: {entry_name}")))?;
+            let mut entry = match password {
+                Some(pw) if !pw.is_empty() => archive
+                    .by_name_decrypt(entry_name, pw.as_bytes())
+                    .map_err(map_zip_password)?,
+                _ => archive.by_name(entry_name).map_err(|_| {
+                    Error::UnsupportedFormat(format!("entry not found: {entry_name}"))
+                })?,
+            };
             hash_reader(&mut entry, &mut hasher)?;
         }
         _ => {
@@ -1131,4 +1399,125 @@ pub fn human_bytes(bytes: u64) -> String {
     } else {
         format!("{value:.1} {}", UNITS[unit])
     }
+}
+
+/// One filename match inside an archive (Search view).
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchHit {
+    pub archive: String,
+    pub entry: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchResult {
+    pub hits: Vec<SearchHit>,
+    pub archives_indexed: u64,
+    pub entries_indexed: u64,
+    pub skipped: u64,
+}
+
+/// Index every archive under `folder` (recursively) and search entry
+/// filenames for `query` (case-insensitive substring). Archives that
+/// cannot be listed (corrupt, encrypted headers) are counted as skipped.
+pub fn search_archives(folder: &Path, query: &str) -> Result<SearchResult> {
+    let needle = query.trim().to_lowercase();
+    let mut result = SearchResult {
+        hits: Vec::new(),
+        archives_indexed: 0,
+        entries_indexed: 0,
+        skipped: 0,
+    };
+    for entry in walkdir::WalkDir::new(folder).follow_links(false) {
+        let Ok(entry) = entry else { continue };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if Format::from_path(path).is_none() {
+            continue;
+        }
+        match list(path) {
+            Ok(info) => {
+                result.archives_indexed += 1;
+                result.entries_indexed += info.entries.len() as u64;
+                if !needle.is_empty() {
+                    for e in &info.entries {
+                        if !e.is_dir && e.name.to_lowercase().contains(&needle) {
+                            result.hits.push(SearchHit {
+                                archive: path.display().to_string(),
+                                entry: e.name.clone(),
+                                size: e.size,
+                            });
+                        }
+                    }
+                }
+            }
+            Err(_) => result.skipped += 1,
+        }
+    }
+    result.hits.sort_by(|a, b| a.entry.cmp(&b.entry));
+    result.hits.truncate(1000);
+    Ok(result)
+}
+
+/// Selection analysis for the smart-compress hint + duplicate warning.
+#[derive(Debug, Clone, Serialize)]
+pub struct SelectionAnalysis {
+    pub total_bytes: u64,
+    pub media_bytes: u64,
+    pub file_count: u64,
+    pub duplicate_files: u64,
+    pub duplicate_bytes: u64,
+}
+
+pub fn analyze_selection(inputs: &[PathBuf]) -> Result<SelectionAnalysis> {
+    let items = collect_items(inputs)?;
+    let mut total = 0u64;
+    let mut media = 0u64;
+    let mut files = 0u64;
+    let mut by_size: std::collections::HashMap<u64, Vec<PathBuf>> =
+        std::collections::HashMap::new();
+    for item in &items {
+        if item.is_dir {
+            continue;
+        }
+        files += 1;
+        total += item.size;
+        if should_store(&item.arc_name) {
+            media += item.size;
+        }
+        if item.size > 0 {
+            by_size
+                .entry(item.size)
+                .or_default()
+                .push(item.source.clone());
+        }
+    }
+    let mut duplicate_files = 0u64;
+    let mut duplicate_bytes = 0u64;
+    for (size, paths) in by_size {
+        if paths.len() < 2 {
+            continue;
+        }
+        let mut by_hash: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        for path in &paths {
+            if let Ok(hash) = sha256_file(path) {
+                *by_hash.entry(hash).or_default() += 1;
+            }
+        }
+        for count in by_hash.values() {
+            if *count > 1 {
+                duplicate_files += count - 1;
+                duplicate_bytes += (count - 1) * size;
+            }
+        }
+    }
+    Ok(SelectionAnalysis {
+        total_bytes: total,
+        media_bytes: media,
+        file_count: files,
+        duplicate_files,
+        duplicate_bytes,
+    })
 }

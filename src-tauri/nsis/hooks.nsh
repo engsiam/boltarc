@@ -26,6 +26,12 @@
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtract" "" "⚡ Extract with BoltArc"
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtract" "Icon" '"$INSTDIR\BoltArc.exe",0'
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtract\command" "" '"$INSTDIR\BoltArc.exe" --extract "%1"'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtract" "" "⚡ Extract with BoltArc"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtract" "Icon" '"$INSTDIR\BoltArc.exe",0'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtract\command" "" '"$INSTDIR\BoltArc.exe" --extract "%1"'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtract" "" "⚡ Extract with BoltArc"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtract" "Icon" '"$INSTDIR\BoltArc.exe",0'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtract\command" "" '"$INSTDIR\BoltArc.exe" --extract "%1"'
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zip\shell\BoltArcExtractHere" "" "⚡ Extract Here"
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zip\shell\BoltArcExtractHere" "Icon" '"$INSTDIR\BoltArc.exe",0'
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zip\shell\BoltArcExtractHere\command" "" '"$INSTDIR\BoltArc.exe" --extract-here "%1"'
@@ -41,6 +47,12 @@
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtractHere" "" "⚡ Extract Here"
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtractHere" "Icon" '"$INSTDIR\BoltArc.exe",0'
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtractHere\command" "" '"$INSTDIR\BoltArc.exe" --extract-here "%1"'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtractHere" "" "⚡ Extract Here"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtractHere" "Icon" '"$INSTDIR\BoltArc.exe",0'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtractHere\command" "" '"$INSTDIR\BoltArc.exe" --extract-here "%1"'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtractHere" "" "⚡ Extract Here"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtractHere" "Icon" '"$INSTDIR\BoltArc.exe",0'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtractHere\command" "" '"$INSTDIR\BoltArc.exe" --extract-here "%1"'
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zip\shell\BoltArcExtractToFolder" "" "⚡ Extract to new folder"
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zip\shell\BoltArcExtractToFolder" "Icon" '"$INSTDIR\BoltArc.exe",0'
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zip\shell\BoltArcExtractToFolder\command" "" '"$INSTDIR\BoltArc.exe" --extract-to-folder "%1"'
@@ -56,6 +68,12 @@
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtractToFolder" "" "⚡ Extract to new folder"
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtractToFolder" "Icon" '"$INSTDIR\BoltArc.exe",0'
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtractToFolder\command" "" '"$INSTDIR\BoltArc.exe" --extract-to-folder "%1"'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtractToFolder" "" "⚡ Extract to new folder"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtractToFolder" "Icon" '"$INSTDIR\BoltArc.exe",0'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtractToFolder\command" "" '"$INSTDIR\BoltArc.exe" --extract-to-folder "%1"'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtractToFolder" "" "⚡ Extract to new folder"
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtractToFolder" "Icon" '"$INSTDIR\BoltArc.exe",0'
+  WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtractToFolder\command" "" '"$INSTDIR\BoltArc.exe" --extract-to-folder "%1"'
   WriteRegStr HKCU "Software\Classes\BoltArc.Archive" "" "BoltArc Archive"
   WriteRegStr HKCU "Software\Classes\BoltArc.Archive\DefaultIcon" "" '"$INSTDIR\BoltArc.exe",0'
   WriteRegStr HKCU "Software\Classes\BoltArc.Archive\shell\open\command" "" '"$INSTDIR\BoltArc.exe" --browse "%1"'
@@ -69,6 +87,10 @@
   WriteRegStr HKCU "Software\Classes\.gz\OpenWithProgids" "BoltArc.Archive" ""
   WriteRegStr HKCU "Software\Classes\.zst" "" "BoltArc.Archive"
   WriteRegStr HKCU "Software\Classes\.zst\OpenWithProgids" "BoltArc.Archive" ""
+  WriteRegStr HKCU "Software\Classes\.7z" "" "BoltArc.Archive"
+  WriteRegStr HKCU "Software\Classes\.7z\OpenWithProgids" "BoltArc.Archive" ""
+  WriteRegStr HKCU "Software\Classes\.rar" "" "BoltArc.Archive"
+  WriteRegStr HKCU "Software\Classes\.rar\OpenWithProgids" "BoltArc.Archive" ""
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 !macroend
 
@@ -81,16 +103,22 @@
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.tgz\shell\BoltArcExtract"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.gz\shell\BoltArcExtract"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtract"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtract"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtract"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.zip\shell\BoltArcExtractHere"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.tar\shell\BoltArcExtractHere"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.tgz\shell\BoltArcExtractHere"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.gz\shell\BoltArcExtractHere"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtractHere"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtractHere"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtractHere"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.zip\shell\BoltArcExtractToFolder"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.tar\shell\BoltArcExtractToFolder"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.tgz\shell\BoltArcExtractToFolder"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.gz\shell\BoltArcExtractToFolder"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.zst\shell\BoltArcExtractToFolder"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.7z\shell\BoltArcExtractToFolder"
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.rar\shell\BoltArcExtractToFolder"
   DeleteRegKey HKCU "Software\Classes\BoltArc.Archive"
   DeleteRegValue HKCU "Software\Classes\.zip\OpenWithProgids" "BoltArc.Archive"
   DeleteRegValue HKCU "Software\Classes\.zip" ""
@@ -102,6 +130,10 @@
   DeleteRegValue HKCU "Software\Classes\.gz" ""
   DeleteRegValue HKCU "Software\Classes\.zst\OpenWithProgids" "BoltArc.Archive"
   DeleteRegValue HKCU "Software\Classes\.zst" ""
+  DeleteRegValue HKCU "Software\Classes\.7z\OpenWithProgids" "BoltArc.Archive"
+  DeleteRegValue HKCU "Software\Classes\.7z" ""
+  DeleteRegValue HKCU "Software\Classes\.rar\OpenWithProgids" "BoltArc.Archive"
+  DeleteRegValue HKCU "Software\Classes\.rar" ""
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

@@ -561,17 +561,17 @@ fn read_entry_and_sha256_entry() {
         )
         .unwrap();
 
-        let (bytes, truncated) = read_entry(&archive, "docs/note.txt", 1024).unwrap();
+        let (bytes, truncated) = read_entry(&archive, "docs/note.txt", 1024, None).unwrap();
         assert_eq!(bytes, b"preview me please");
         assert!(!truncated);
 
-        let (bytes, truncated) = read_entry(&archive, "docs/big.bin", 1000).unwrap();
+        let (bytes, truncated) = read_entry(&archive, "docs/big.bin", 1000, None).unwrap();
         assert_eq!(bytes.len(), 1000);
         assert!(truncated);
 
-        assert!(read_entry(&archive, "docs/missing.txt", 10).is_err());
+        assert!(read_entry(&archive, "docs/missing.txt", 10, None).is_err());
 
-        let entry_hash = sha256_entry(&archive, "docs/note.txt").unwrap();
+        let entry_hash = sha256_entry(&archive, "docs/note.txt", None).unwrap();
         let file_hash = sha256_file(&src.join("note.txt")).unwrap();
         assert_eq!(entry_hash, file_hash);
     }
@@ -627,4 +627,287 @@ fn extract_only_selected_entries() {
     assert_eq!(report.files, 2);
     assert!(dest.join("proj/sub/b.txt").exists());
     assert!(!dest.join("proj/a.txt").exists());
+}
+
+#[test]
+fn password_zip_roundtrip_and_wrong_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("secret");
+    write_file(
+        &src.join("plan.txt"),
+        b"top secret plans ".repeat(50).as_slice(),
+    );
+    let archive = dir.path().join("locked.zip");
+    let options = CompressOptions {
+        format: Format::Zip,
+        password: Some("s3cret-bangla-পাস".to_string()),
+        ..Default::default()
+    };
+    compress(&[src], &archive, &options, None, &CancelToken::new()).unwrap();
+
+    let info = list(&archive).unwrap();
+    assert!(info.encrypted);
+
+    // No password -> PasswordRequired.
+    let dest = dir.path().join("out1");
+    let err = extract(
+        &archive,
+        &dest,
+        &ExtractOptions::default(),
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::PasswordRequired), "{err}");
+
+    // Wrong password -> WrongPassword.
+    let dest = dir.path().join("out2");
+    let err = extract(
+        &archive,
+        &dest,
+        &ExtractOptions {
+            password: Some("wrong".to_string()),
+            ..Default::default()
+        },
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::WrongPassword), "{err}");
+
+    // Correct password extracts.
+    let dest = dir.path().join("out3");
+    let report = extract(
+        &archive,
+        &dest,
+        &ExtractOptions {
+            password: Some("s3cret-bangla-পাস".to_string()),
+            ..Default::default()
+        },
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(report.files, 1);
+    assert!(dest.join("secret/plan.txt").exists());
+
+    let report = test_with_password(&archive, Some("s3cret-bangla-পাস")).unwrap();
+    assert!(report.ok);
+}
+
+#[test]
+fn seven_zip_list_extract_test() {
+    // Fixture created with sevenz-rust2's writer (test-only; BoltArc
+    // itself never creates 7z archives).
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("pack");
+    write_file(&src.join("hello.txt"), b"hello seven zip");
+    write_file(&src.join("sub/data.bin"), &[42u8; 3000]);
+    let archive = dir.path().join("pack.7z");
+    sevenz_rust2::compress_to_path(&src, &archive).unwrap();
+
+    let info = list(&archive).unwrap();
+    assert_eq!(info.format, Format::SevenZip);
+    assert!(info.entries.iter().any(|e| e.name.ends_with("hello.txt")));
+
+    let dest = dir.path().join("out");
+    let report = extract(
+        &archive,
+        &dest,
+        &ExtractOptions::default(),
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(report.files, 2);
+    let found = walkdir_names(&dest);
+    assert!(found.iter().any(|n| n.ends_with("hello.txt")), "{found:?}");
+
+    let report = test(&archive).unwrap();
+    assert!(report.ok, "{:?}", report.error);
+
+    let hello = info
+        .entries
+        .iter()
+        .find(|e| e.name.ends_with("hello.txt"))
+        .unwrap()
+        .name
+        .clone();
+    let (bytes, _) = read_entry(&archive, &hello, 1024, None).unwrap();
+    assert_eq!(bytes, b"hello seven zip");
+}
+
+fn walkdir_names(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for e in walkdir::WalkDir::new(root) {
+        let e = e.unwrap();
+        if e.file_type().is_file() {
+            out.push(e.path().to_string_lossy().to_string());
+        }
+    }
+    out
+}
+
+#[test]
+fn rar_list_extract_test() {
+    // 87-byte fixture from the unrar crate's test data (MIT/Apache):
+    // one entry "VERSION" containing "unrar-0.4.0".
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("version.rar");
+    let bytes = base64_decode(
+        "UmFyIRoHAM+QcwAADQAAAAAAAAAPDHQggCcAFQAAAAsAAAADRfN9xqSKB0cdMwcApIEAAFZFUlNJT04MAI/sikXMI8hICINi/l/dXFOI8HLEPXsAQAcA",
+    );
+    fs::write(&archive, bytes).unwrap();
+
+    let info = list(&archive).unwrap();
+    assert_eq!(info.format, Format::Rar);
+    assert_eq!(info.entries.len(), 1);
+    assert_eq!(info.entries[0].name, "VERSION");
+
+    let dest = dir.path().join("out");
+    let report = extract(
+        &archive,
+        &dest,
+        &ExtractOptions::default(),
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(report.files, 1);
+    assert_eq!(
+        fs::read_to_string(dest.join("VERSION")).unwrap(),
+        "unrar-0.4.0"
+    );
+
+    let report = test(&archive).unwrap();
+    assert!(report.ok, "{:?}", report.error);
+
+    let (bytes, _) = read_entry(&archive, "VERSION", 1024, None).unwrap();
+    assert_eq!(bytes, b"unrar-0.4.0");
+}
+
+fn base64_decode(s: &str) -> Vec<u8> {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut vals = Vec::new();
+    for c in s.bytes() {
+        if c == b'=' {
+            break;
+        }
+        vals.push(TABLE.iter().position(|&x| x == c).unwrap() as u32);
+    }
+    let mut out = Vec::new();
+    for chunk in vals.chunks(4) {
+        let n = chunk.iter().fold(0u32, |acc, v| (acc << 6) | v) << (6 * (4 - chunk.len()));
+        out.push((n >> 16) as u8);
+        if chunk.len() > 2 {
+            out.push((n >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push(n as u8);
+        }
+    }
+    out
+}
+
+#[test]
+fn split_and_join_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("big");
+    // Incompressible-ish data so the archive exceeds the part size.
+    let mut data = Vec::new();
+    let mut x: u32 = 12345;
+    for _ in 0..300_000 {
+        x = x.wrapping_mul(1103515245).wrapping_add(12345);
+        data.push((x >> 16) as u8);
+    }
+    write_file(&src.join("data.bin"), &data);
+    let archive = dir.path().join("big.zip");
+    let options = CompressOptions {
+        format: Format::Zip,
+        split_bytes: Some(100_000),
+        ..Default::default()
+    };
+    let report = compress(&[src], &archive, &options, None, &CancelToken::new()).unwrap();
+    assert!(
+        report.output_path.ends_with("big.zip.001"),
+        "{}",
+        report.output_path
+    );
+    assert!(!archive.exists());
+    assert!(dir.path().join("big.zip.002").exists());
+
+    let first = dir.path().join("big.zip.001");
+    let info = list(&first).unwrap();
+    assert_eq!(info.entries.iter().filter(|e| !e.is_dir).count(), 1);
+
+    let dest = dir.path().join("out");
+    let report = extract(
+        &first,
+        &dest,
+        &ExtractOptions::default(),
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(report.files, 1);
+    assert_eq!(fs::read(dest.join("big/data.bin")).unwrap(), data);
+}
+
+#[test]
+fn search_inside_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, file) in [("a", "invoice-2026.pdf"), ("b", "photo.jpg")] {
+        let src = dir.path().join(name);
+        write_file(&src.join(file), b"content");
+        let archive = dir.path().join(format!("{name}.zip"));
+        compress(
+            &[src],
+            &archive,
+            &opts(Format::Zip),
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+    }
+    write_file(&dir.path().join("broken.zip"), b"not a zip");
+    let result = search_archives(dir.path(), "INVOICE").unwrap();
+    assert_eq!(result.archives_indexed, 2);
+    assert_eq!(result.skipped, 1);
+    assert_eq!(result.hits.len(), 1);
+    assert!(result.hits[0].entry.ends_with("invoice-2026.pdf"));
+}
+
+#[test]
+fn analyze_selection_media_and_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("sel");
+    write_file(&src.join("a.jpg"), &[1u8; 10_000]);
+    write_file(&src.join("b.jpg"), &[1u8; 10_000]); // duplicate of a.jpg
+    write_file(&src.join("note.txt"), b"hello");
+    let analysis = analyze_selection(&[src]).unwrap();
+    assert_eq!(analysis.file_count, 3);
+    assert_eq!(analysis.media_bytes, 20_000);
+    assert_eq!(analysis.duplicate_files, 1);
+    assert_eq!(analysis.duplicate_bytes, 10_000);
+}
+
+#[test]
+fn creating_7z_or_rar_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("x.txt");
+    write_file(&src, b"x");
+    for format in [Format::SevenZip, Format::Rar] {
+        let err = compress(
+            &[src.clone()],
+            &dir.path().join("out.bin"),
+            &CompressOptions {
+                format,
+                ..Default::default()
+            },
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::CreateNotSupported(_)), "{err}");
+    }
 }

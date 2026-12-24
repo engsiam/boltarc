@@ -8,7 +8,7 @@ import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { t, type Lang, type StringKey } from "./i18n";
 
 const isTauri = "__TAURI_INTERNALS__" in window;
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 type View = "compress" | "extract" | "browse" | "search" | "history" | "about";
 type Format = "zip" | "tar.zst" | "tar.gz";
@@ -323,7 +323,7 @@ export default function App() {
       return;
     }
     const timer = window.setTimeout(() => {
-      invoke<SelectionAnalysis>("analyze_selection", {
+      invoke<SelectionAnalysis>("analyze_selection_cmd", {
         paths: items.map((i) => i.path),
       })
         .then(setAnalysis)
@@ -708,7 +708,7 @@ export default function App() {
     if (!isTauri) return desktopOnly();
     setSearching(true);
     try {
-      const result = await invoke<SearchResult>("search_archives", {
+      const result = await invoke<SearchResult>("search_archives_cmd", {
         folder,
         query,
       });
@@ -820,7 +820,7 @@ export default function App() {
       <div className="shell">
         <nav className="rail">
           <div className="rail-section">{tr("navArchive")}</div>
-          {nav.slice(0, 3).map((n) => (
+          {nav.slice(0, 4).map((n) => (
             <button key={n.id} className={`rail-item ${view === n.id ? "active" : ""}`} onClick={() => setView(n.id)}>
               <Icon d={n.icon} /> {n.label}
             </button>
@@ -977,6 +977,42 @@ export default function App() {
                     <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
                     {tr("replaceExisting")}
                   </label>
+
+                  {format === "zip" && (
+                    <>
+                      <div className="options-label">{tr("password")}</div>
+                      <div className="output-row">
+                        <input
+                          type="password"
+                          value={password}
+                          placeholder={tr("passwordOptional")}
+                          onChange={(e) => setPassword(e.target.value)}
+                        />
+                      </div>
+                    </>
+                  )}
+                  <div className="options-label">{tr("split")}</div>
+                  <div className="segmented">
+                    {[0, 10, 100, 700].map((mb) => (
+                      <button
+                        key={mb}
+                        className={splitMb === mb ? "active" : ""}
+                        onClick={() => setSplitMb(mb)}
+                      >
+                        {mb === 0 ? tr("splitNone") : `${mb} MB`}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="output-row" style={{ marginTop: 8 }}>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder={tr("splitCustom")}
+                      value={splitMb > 0 && ![10, 100, 700].includes(splitMb) ? splitMb : ""}
+                      onChange={(e) => setSplitMb(Math.max(0, Number(e.target.value) || 0))}
+                    />
+                    <span className="output-ext mono">MB</span>
+                  </div>
 
                   <button className="btn btn-amber big" disabled={busy || !items.length || !outputPath} onClick={doCompress}>
                     {busy ? tr("compressing") : items.length ? tr("compressN", { n: items.length }) : tr("compressBtn")}
@@ -1304,6 +1340,95 @@ export default function App() {
                       </aside>
                     )}
                   </div>
+                </>
+              )}
+            </section>
+          )}
+
+          {view === "search" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">{tr("search").toUpperCase()}</div>
+                  <h1>{tr("searchTitle")}</h1>
+                  <p className="sub">{tr("searchSub")}</p>
+                </div>
+                <button
+                  className="btn btn-dark"
+                  onClick={async () => {
+                    if (!isTauri) return desktopOnly();
+                    const picked = await openDialog({ directory: true, title: tr("pickFolder") });
+                    if (picked) {
+                      setSearchFolder(picked as string);
+                      void runSearch(picked as string, searchQuery);
+                    }
+                  }}
+                >
+                  {tr("pickFolder")}
+                </button>
+              </div>
+              <div className="browse-tools">
+                <label className="search-box">
+                  <Icon d={ICONS.search} size={15} />
+                  <input
+                    placeholder={tr("searchPlaceholder")}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && searchFolder)
+                        void runSearch(searchFolder, searchQuery);
+                    }}
+                  />
+                </label>
+                <button
+                  className="btn btn-amber"
+                  disabled={!searchFolder || searching}
+                  onClick={() => runSearch(searchFolder, searchQuery)}
+                >
+                  {searching ? tr("searching") : tr("search")}
+                </button>
+              </div>
+              {searchFolder && <p className="sub" style={{ marginBottom: 14 }}>{searchFolder}</p>}
+              {searchResult && (
+                <>
+                  <div className="card info-strip">
+                    <span>
+                      {tr("searchStats", {
+                        archives: searchResult.archives_indexed,
+                        entries: searchResult.entries_indexed,
+                        skipped: searchResult.skipped,
+                      })}
+                    </span>
+                    <span><strong>{searchResult.hits.length}</strong> {tr("entries")}</span>
+                  </div>
+                  {searchResult.hits.length === 0 ? (
+                    <div className="dropzone slim">
+                      <p className="drop-title">{tr("noResults")}</p>
+                    </div>
+                  ) : (
+                    <div className="card table-card">
+                      <table>
+                        <thead>
+                          <tr><th>{tr("name")}</th><th>{tr("archive")}</th><th className="num">{tr("size")}</th></tr>
+                        </thead>
+                        <tbody>
+                          {searchResult.hits.map((hit, i) => (
+                            <tr
+                              key={`${hit.archive}-${hit.entry}-${i}`}
+                              onClick={async () => {
+                                setView("browse");
+                                await loadArchive(hit.archive);
+                              }}
+                            >
+                              <td className="entry-name">{hit.entry}</td>
+                              <td className="search-hit-archive">{baseName(hit.archive)}</td>
+                              <td className="num mono">{human(hit.size)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </>
               )}
             </section>

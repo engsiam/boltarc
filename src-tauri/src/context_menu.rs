@@ -133,6 +133,42 @@ pub const VERBS: &[Verb] = &[
         arg: "--extract-to-folder",
         placeholder: "%1",
     },
+    Verb {
+        key: r"SystemFileAssociations\.7z\shell\BoltArcExtract",
+        label: "⚡ Extract with BoltArc",
+        arg: "--extract",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.7z\shell\BoltArcExtractHere",
+        label: "⚡ Extract Here",
+        arg: "--extract-here",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.7z\shell\BoltArcExtractToFolder",
+        label: "⚡ Extract to new folder",
+        arg: "--extract-to-folder",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.rar\shell\BoltArcExtract",
+        label: "⚡ Extract with BoltArc",
+        arg: "--extract",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.rar\shell\BoltArcExtractHere",
+        label: "⚡ Extract Here",
+        arg: "--extract-here",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.rar\shell\BoltArcExtractToFolder",
+        label: "⚡ Extract to new folder",
+        arg: "--extract-to-folder",
+        placeholder: "%1",
+    },
 ];
 
 /// A single registry value to write. `name: None` = the key's default value.
@@ -170,7 +206,7 @@ pub fn reg_values(exe: &str) -> Vec<RegValue> {
 
 /// Archive extensions BoltArc associates with (double-click → Browse).
 /// `.tar.gz` / `.tar.zst` are covered by their final extension.
-pub const ARCHIVE_EXTENSIONS: &[&str] = &[".zip", ".tar", ".tgz", ".gz", ".zst"];
+pub const ARCHIVE_EXTENSIONS: &[&str] = &[".zip", ".tar", ".tgz", ".gz", ".zst", ".7z", ".rar"];
 
 pub const PROG_ID: &str = "BoltArc.Archive";
 
@@ -363,7 +399,7 @@ mod tests {
     #[test]
     fn archive_extensions_covered() {
         let keys = verb_keys();
-        for ext in [".zip", ".tar", ".tgz", ".gz", ".zst"] {
+        for ext in [".zip", ".tar", ".tgz", ".gz", ".zst", ".7z", ".rar"] {
             assert!(
                 keys.iter().any(|k| k.contains(ext)),
                 "missing verb for {ext}"
