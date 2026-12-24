@@ -19,16 +19,11 @@ jobs:
             os: windows-latest
             args: --bundles nsis,msi
             cli: boltarc-cli-windows-x64.zip
-          - name: macOS (Apple Silicon)
+          - name: macOS (Universal)
             os: macos-latest
-            args: --target aarch64-apple-darwin --bundles dmg,app
+            args: --target universal-apple-darwin --bundles dmg,app
             cli: boltarc-cli-macos-arm64.tar.gz
             clitarget: aarch64-apple-darwin
-          - name: macOS (Intel)
-            os: macos-latest
-            args: --target x86_64-apple-darwin --bundles dmg,app
-            cli: boltarc-cli-macos-x64.tar.gz
-            clitarget: x86_64-apple-darwin
           - name: Linux
             os: ubuntu-22.04
             args: --bundles appimage,deb

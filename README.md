@@ -56,7 +56,7 @@ opposite:
 | --- | --- |
 | `BoltArc_*_x64-setup.exe` | **Windows, recommended.** Per-user installer, no admin. Windows 11 first right-click menu enables itself on install. |
 | `BoltArc_*_x64_en-US.msi` | Windows MSI for managed/enterprise deployment (also auto-enables the Win11 menu, best effort). |
-| `BoltArc_*_aarch64.dmg` / `BoltArc_*_x64.dmg` | **macOS** (Apple Silicon / Intel). Unsigned: first launch right-click the app → Open. |
+| `BoltArc_*_universal.dmg` | **macOS** (Universal — Apple Silicon + Intel). Unsigned: first launch right-click the app → Open. |
 | `BoltArc_*_amd64.AppImage` / `BoltArc_*_amd64.deb` | **Linux.** |
 | `boltarc-cli-*` | Standalone `boltarc` command-line tool for your platform. |
 | `BoltArc-shell.msix` + `BoltArc.cer` | Windows 11 first-menu identity package + public certificate (bundled in the installer; standalone copies for manual setup). |
