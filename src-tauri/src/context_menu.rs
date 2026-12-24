@@ -73,6 +73,66 @@ pub const VERBS: &[Verb] = &[
         arg: "--extract",
         placeholder: "%1",
     },
+    Verb {
+        key: r"SystemFileAssociations\.zip\shell\BoltArcExtractHere",
+        label: "⚡ Extract Here",
+        arg: "--extract-here",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.tar\shell\BoltArcExtractHere",
+        label: "⚡ Extract Here",
+        arg: "--extract-here",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.tgz\shell\BoltArcExtractHere",
+        label: "⚡ Extract Here",
+        arg: "--extract-here",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.gz\shell\BoltArcExtractHere",
+        label: "⚡ Extract Here",
+        arg: "--extract-here",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.zst\shell\BoltArcExtractHere",
+        label: "⚡ Extract Here",
+        arg: "--extract-here",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.zip\shell\BoltArcExtractToFolder",
+        label: "⚡ Extract to new folder",
+        arg: "--extract-to-folder",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.tar\shell\BoltArcExtractToFolder",
+        label: "⚡ Extract to new folder",
+        arg: "--extract-to-folder",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.tgz\shell\BoltArcExtractToFolder",
+        label: "⚡ Extract to new folder",
+        arg: "--extract-to-folder",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.gz\shell\BoltArcExtractToFolder",
+        label: "⚡ Extract to new folder",
+        arg: "--extract-to-folder",
+        placeholder: "%1",
+    },
+    Verb {
+        key: r"SystemFileAssociations\.zst\shell\BoltArcExtractToFolder",
+        label: "⚡ Extract to new folder",
+        arg: "--extract-to-folder",
+        placeholder: "%1",
+    },
 ];
 
 /// A single registry value to write. `name: None` = the key's default value.
@@ -108,6 +168,51 @@ pub fn reg_values(exe: &str) -> Vec<RegValue> {
     out
 }
 
+/// Archive extensions BoltArc associates with (double-click → Browse).
+/// `.tar.gz` / `.tar.zst` are covered by their final extension.
+pub const ARCHIVE_EXTENSIONS: &[&str] = &[".zip", ".tar", ".tgz", ".gz", ".zst"];
+
+pub const PROG_ID: &str = "BoltArc.Archive";
+
+/// File-association registry values: a ProgID with icon + open command,
+/// per-extension default + OpenWithProgids so BoltArc shows in
+/// "Open with" / Default Apps. Note: a Windows UserChoice (set when the
+/// user explicitly picks a default app) still wins over the Classes
+/// default — that is Windows protecting the user's choice.
+pub fn association_values(exe: &str) -> Vec<RegValue> {
+    let prog = format!(r"HKCU\Software\Classes\{PROG_ID}");
+    let mut out = vec![
+        RegValue {
+            key: prog.clone(),
+            name: None,
+            value: "BoltArc Archive".to_string(),
+        },
+        RegValue {
+            key: format!(r"{prog}\DefaultIcon"),
+            name: None,
+            value: format!("\"{exe}\",0"),
+        },
+        RegValue {
+            key: format!(r"{prog}\shell\open\command"),
+            name: None,
+            value: format!("\"{exe}\" --browse \"%1\""),
+        },
+    ];
+    for ext in ARCHIVE_EXTENSIONS {
+        out.push(RegValue {
+            key: format!(r"HKCU\Software\Classes\{ext}"),
+            name: None,
+            value: PROG_ID.to_string(),
+        });
+        out.push(RegValue {
+            key: format!(r"HKCU\Software\Classes\{ext}\OpenWithProgids"),
+            name: Some(PROG_ID),
+            value: String::new(),
+        });
+    }
+    out
+}
+
 /// Verb key paths (for removal / status checks).
 pub fn verb_keys() -> Vec<String> {
     VERBS
@@ -124,7 +229,9 @@ pub struct ContextMenuStatus {
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use super::{reg_values, verb_keys, ContextMenuStatus};
+    use super::{
+        association_values, reg_values, verb_keys, ContextMenuStatus, ARCHIVE_EXTENSIONS, PROG_ID,
+    };
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
@@ -158,7 +265,7 @@ mod imp {
                 .map_err(|e| e.to_string())?
                 .to_string_lossy()
                 .to_string();
-            for v in reg_values(&exe) {
+            for v in reg_values(&exe).into_iter().chain(association_values(&exe)) {
                 let mut args: Vec<&str> = vec!["add", &v.key];
                 match v.name {
                     Some(name) => args.extend(["/v", name]),
@@ -173,6 +280,23 @@ mod imp {
             for key in verb_keys() {
                 // Ignore "key not found" — removal is idempotent.
                 let _ = reg(&["delete", &key, "/f"]);
+            }
+            let _ = reg(&["delete", &format!(r"HKCU\Software\Classes\{PROG_ID}"), "/f"]);
+            for ext in ARCHIVE_EXTENSIONS {
+                let _ = reg(&[
+                    "delete",
+                    &format!(r"HKCU\Software\Classes\{ext}\OpenWithProgids"),
+                    "/v",
+                    PROG_ID,
+                    "/f",
+                ]);
+                // Remove our default only (the value, not the whole key).
+                let _ = reg(&[
+                    "delete",
+                    &format!(r"HKCU\Software\Classes\{ext}"),
+                    "/ve",
+                    "/f",
+                ]);
             }
         }
         Ok(status())
@@ -245,6 +369,29 @@ mod tests {
                 "missing verb for {ext}"
             );
         }
+    }
+
+    #[test]
+    fn associations_cover_extensions_with_browse_command() {
+        let values = association_values(r"C:\BoltArc.exe");
+        for ext in ARCHIVE_EXTENSIONS {
+            assert!(values.iter().any(|v| {
+                v.key == format!(r"HKCU\Software\Classes\{ext}") && v.value == PROG_ID
+            }));
+        }
+        assert!(values
+            .iter()
+            .any(|v| v.value == r#""C:\BoltArc.exe" --browse "%1""#));
+        assert!(values.iter().any(|v| v.key.ends_with("DefaultIcon")));
+    }
+
+    #[test]
+    fn extract_here_verbs_exist() {
+        let values = reg_values(r"C:\BoltArc.exe");
+        assert!(values.iter().any(|v| v.value.contains("--extract-here")));
+        assert!(values
+            .iter()
+            .any(|v| v.value.contains("--extract-to-folder")));
     }
 
     #[test]

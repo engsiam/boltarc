@@ -4,13 +4,16 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { startDrag } from "@crabnebula/tauri-plugin-drag";
+import { t, type Lang, type StringKey } from "./i18n";
 
 const isTauri = "__TAURI_INTERNALS__" in window;
-const VERSION = "0.1.1";
+const VERSION = "0.2.0";
 
-type View = "compress" | "extract" | "browse" | "history" | "about";
+type View = "compress" | "extract" | "browse" | "search" | "history" | "about";
 type Format = "zip" | "tar.zst" | "tar.gz";
 type Level = "fast" | "balanced" | "max";
+type Theme = "light" | "dark";
 
 interface PathInfo {
   path: string;
@@ -52,6 +55,7 @@ interface ArchiveInfo {
   archive_size: number;
   ratio_percent: number | null;
   warnings: string[];
+  encrypted?: boolean;
 }
 interface TestReport {
   ok: boolean;
@@ -60,7 +64,7 @@ interface TestReport {
   error: string | null;
 }
 interface LaunchIntent {
-  action: "compress" | "extract" | "browse";
+  action: "compress" | "extract" | "browse" | "extract-here" | "extract-to-folder";
   paths: string[];
 }
 interface ContextMenuStatus {
@@ -73,6 +77,28 @@ interface HistoryEntry {
   detail: string;
   path: string;
   timestamp_ms: number;
+}
+interface EntryPreview {
+  base64: string;
+  truncated: boolean;
+}
+interface SearchHit {
+  archive: string;
+  entry: string;
+  size: number;
+}
+interface SearchResult {
+  hits: SearchHit[];
+  archives_indexed: number;
+  entries_indexed: number;
+  skipped: number;
+}
+interface SelectionAnalysis {
+  total_bytes: number;
+  media_bytes: number;
+  file_count: number;
+  duplicate_files: number;
+  duplicate_bytes: number;
 }
 
 function human(bytes: number): string {
@@ -93,6 +119,33 @@ function parentDir(p: string): string {
   const idx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
   return idx > 0 ? clean.slice(0, idx) : clean;
 }
+function archiveStem(p: string): string {
+  return baseName(p).replace(/\.(tar\.zst|tar\.gz|tgz|tzst|zip|tar|7z|rar)$/i, "");
+}
+function extOf(name: string): string {
+  const m = name.toLowerCase().match(/\.([a-z0-9]+)$/);
+  return m ? m[1] : "";
+}
+const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "avif"];
+const TEXT_EXTS = [
+  "txt", "md", "json", "js", "ts", "tsx", "jsx", "rs", "py", "html", "css",
+  "xml", "yml", "yaml", "toml", "ini", "cfg", "log", "csv", "sh", "bat",
+  "c", "cpp", "h", "java", "go", "php", "rb", "sql", "env", "gitignore",
+];
+function previewKind(name: string): "image" | "text" | "pdf" | null {
+  const e = extOf(name);
+  if (IMAGE_EXTS.includes(e)) return "image";
+  if (TEXT_EXTS.includes(e)) return "text";
+  if (e === "pdf") return "pdf";
+  return null;
+}
+function mimeOf(name: string): string {
+  const e = extOf(name);
+  if (e === "svg") return "image/svg+xml";
+  if (e === "jpg") return "image/jpeg";
+  if (e === "pdf") return "application/pdf";
+  return `image/${e}`;
+}
 
 const Icon = ({ d, size = 18 }: { d: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -104,6 +157,7 @@ const ICONS = {
   compress: "M21 8v13H3V8M1 3h22v5H1zM10 12h4",
   extract: "M21 8v13H3V8M1 3h22v5H1zM12 11v6M9 14.5 12 17l3-2.5",
   browse: "M4 4h16v16H4zM4 9h16M9 9v11",
+  search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3",
   history: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 3",
   about: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-5M12 8h.01",
   file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6",
@@ -111,7 +165,9 @@ const ICONS = {
   shield: "M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10zM9 11.5l2 2 4-4",
   check: "M20 6 9 17l-5-5",
   x: "M18 6 6 18M6 6l12 12",
-  search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3",
+  sun: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",
+  moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
+  up: "M12 19V5M5 12l7-7 7 7",
 };
 
 function LogoMark({ size = 30 }: { size?: number }) {
@@ -126,12 +182,40 @@ function LogoMark({ size = 30 }: { size?: number }) {
   );
 }
 
+function storedPref<T extends string>(key: string, fallback: T): T {
+  try {
+    const q = new URLSearchParams(window.location.search).get(key);
+    if (q) return q as T;
+    return (window.localStorage.getItem(`boltarc-${key}`) as T) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
   const [view, setView] = useState<View>("compress");
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [theme, setTheme] = useState<Theme>(() => storedPref("theme", "light"));
+  const [lang, setLang] = useState<Lang>(() => storedPref("lang", "en"));
+  const tr = useCallback(
+    (key: StringKey, vars?: Record<string, string | number>) => t(lang, key, vars),
+    [lang]
+  );
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem("boltarc-theme", theme);
+    } catch { /* ignore */ }
+  }, [theme]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("boltarc-lang", lang);
+    } catch { /* ignore */ }
+  }, [lang]);
 
   // Compress state
   const [items, setItems] = useState<PathInfo[]>([]);
@@ -139,18 +223,34 @@ export default function App() {
   const [level, setLevel] = useState<Level>("balanced");
   const [outputPath, setOutputPath] = useState("");
   const [overwrite, setOverwrite] = useState(false);
+  const [password, setPassword] = useState("");
+  const [splitMb, setSplitMb] = useState(0);
+  const [analysis, setAnalysis] = useState<SelectionAnalysis | null>(null);
   const [compressResult, setCompressResult] = useState<OpReport | null>(null);
   const [sha, setSha] = useState<string | null>(null);
 
   // Archive (extract/browse) state
   const [archivePath, setArchivePath] = useState("");
   const [archiveInfo, setArchiveInfo] = useState<ArchiveInfo | null>(null);
+  const [archivePassword, setArchivePassword] = useState("");
+  const [passwordAsk, setPasswordAsk] = useState<null | { retry: (pw: string) => void }>(null);
   const [destDir, setDestDir] = useState("");
   const [extractOverwrite, setExtractOverwrite] = useState(false);
   const [extractResult, setExtractResult] = useState<OpReport | null>(null);
   const [testResult, setTestResult] = useState<TestReport | null>(null);
   const [archiveSha, setArchiveSha] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [browseDir, setBrowseDir] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [previewEntry, setPreviewEntry] = useState<ArchiveEntry | null>(null);
+  const [preview, setPreview] = useState<EntryPreview | null>(null);
+  const [entrySha, setEntrySha] = useState<string | null>(null);
+
+  // Search state
+  const [searchFolder, setSearchFolder] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResult, setSearchResult] = useState<SearchResult | null>(null);
+  const [searching, setSearching] = useState(false);
 
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuStatus | null>(null);
@@ -159,12 +259,12 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 5200);
+    toastTimer.current = window.setTimeout(() => setToast(null), 5600);
   }, []);
 
   const desktopOnly = useCallback(() => {
-    showToast("This action runs in the BoltArc desktop app — download it free from GitHub (engsiam/boltarc).");
-  }, [showToast]);
+    showToast(tr("desktopOnly"));
+  }, [showToast, tr]);
 
   useEffect(() => {
     if (!isTauri) return;
@@ -216,27 +316,67 @@ export default function App() {
     [outputPath]
   );
 
+  // Smart hint + duplicate analysis whenever the selection changes.
+  useEffect(() => {
+    if (!isTauri || !items.length) {
+      setAnalysis(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      invoke<SelectionAnalysis>("analyze_selection", {
+        paths: items.map((i) => i.path),
+      })
+        .then(setAnalysis)
+        .catch(() => setAnalysis(null));
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [items]);
+
   const loadArchive = useCallback(
-    async (path: string) => {
+    async (path: string, pw?: string): Promise<boolean> => {
       setArchivePath(path);
       setTestResult(null);
       setArchiveSha(null);
       setExtractResult(null);
-      if (!destDir) setDestDir(parentDir(path));
+      setBrowseDir("");
+      setSelected(new Set());
+      setPreviewEntry(null);
+      setPreview(null);
+      setEntrySha(null);
+      setDestDir((prev) => prev || parentDir(path));
       try {
-        const info = await invoke<ArchiveInfo>("list_archive", { path });
+        const info = await invoke<ArchiveInfo>("list_archive", {
+          path,
+          password: pw ?? (archivePassword || null),
+        });
         setArchiveInfo(info);
+        if (pw !== undefined) setArchivePassword(pw);
+        return true;
       } catch (e) {
         setArchiveInfo(null);
-        showToast(`Could not open archive: ${String(e)}`);
+        const msg = String(e);
+        if (/password/i.test(msg)) {
+          setPasswordAsk({
+            retry: (entered) => {
+              void loadArchive(path, entered).then((ok) => {
+                if (!ok) showToast(tr("passwordWrong"));
+              });
+            },
+          });
+        } else {
+          showToast(tr("couldNotOpen", { err: msg }));
+        }
+        return false;
       }
     },
-    [destDir, showToast]
+    [archivePassword, showToast, tr]
   );
 
   const handleDropped = useCallback(
     async (paths: string[]) => {
-      const archive = paths.find((p) => /\.(zip|tar\.zst|tar\.gz|tgz|tzst|tar)$/i.test(p));
+      const archive = paths.find((p) =>
+        /\.(zip|tar\.zst|tar\.gz|tgz|tzst|tar|7z|rar)$/i.test(p)
+      );
       if (archive && paths.length === 1 && view !== "compress") {
         await loadArchive(archive);
       } else {
@@ -247,7 +387,54 @@ export default function App() {
     [addPaths, loadArchive, view]
   );
 
-  // Opened from Explorer right-click / a bare path? Apply that intent once.
+  const runQuickExtract = useCallback(
+    async (archive: string, toFolder: boolean) => {
+      const parent = parentDir(archive);
+      const dest = toFolder ? `${parent}/${archiveStem(archive)}` : parent;
+      setView("extract");
+      setArchivePath(archive);
+      setDestDir(dest);
+      void loadArchive(archive);
+      setBusy(true);
+      setProgress(null);
+      try {
+        const report = await invoke<OpReport>("extract_archive", {
+          archive,
+          dest,
+          overwrite: false,
+          password: archivePassword || null,
+        });
+        setExtractResult(report);
+        showToast(
+          tr("extractedToast", { n: report.files, dest: report.output_path })
+        );
+        await record(
+          "extract",
+          baseName(archive),
+          `${report.files} files · ${human(report.bytes_out)} extracted`,
+          report.output_path
+        );
+      } catch (e) {
+        const msg = String(e);
+        if (/password/i.test(msg)) {
+          setPasswordAsk({
+            retry: (entered) => {
+              setArchivePassword(entered);
+              void runQuickExtract(archive, toFolder);
+            },
+          });
+        } else {
+          showToast(msg);
+        }
+      } finally {
+        setBusy(false);
+        setProgress(null);
+      }
+    },
+    [archivePassword, loadArchive, record, showToast, tr]
+  );
+
+  // Opened from Explorer right-click / double-click / a bare path?
   useEffect(() => {
     if (!isTauri) return;
     invoke<ContextMenuStatus>("context_menu_status").then(setCtxMenu).catch(() => {});
@@ -257,6 +444,10 @@ export default function App() {
         if (intent.action === "compress") {
           setView("compress");
           await addPaths(intent.paths);
+        } else if (intent.action === "extract-here") {
+          await runQuickExtract(intent.paths[0], false);
+        } else if (intent.action === "extract-to-folder") {
+          await runQuickExtract(intent.paths[0], true);
         } else {
           setView(intent.action === "browse" ? "browse" : "extract");
           await loadArchive(intent.paths[0]);
@@ -273,47 +464,51 @@ export default function App() {
         enabled: !ctxMenu.enabled,
       });
       setCtxMenu(next);
-      showToast(
-        next.enabled
-          ? "Explorer right-click menu added — right-click any file or folder."
-          : "Explorer right-click menu removed."
-      );
+      showToast(next.enabled ? tr("menuAddedToast") : tr("menuRemovedToast"));
     } catch (e) {
-      showToast(`Could not update the right-click menu: ${String(e)}`);
+      showToast(tr("menuError", { err: String(e) }));
     }
   }
 
   async function pickFiles() {
     if (!isTauri) return desktopOnly();
-    const picked = await openDialog({ multiple: true, title: "Add files to archive" });
+    const picked = await openDialog({ multiple: true, title: tr("addFiles") });
     if (picked) await addPaths(Array.isArray(picked) ? picked : [picked]);
   }
   async function pickFolder() {
     if (!isTauri) return desktopOnly();
-    const picked = await openDialog({ directory: true, title: "Add a folder to archive" });
+    const picked = await openDialog({ directory: true, title: tr("addFolder") });
     if (picked) await addPaths([picked as string]);
   }
   async function pickArchive() {
     if (!isTauri) return desktopOnly();
     const picked = await openDialog({
       multiple: false,
-      title: "Open an archive",
-      filters: [{ name: "Archives", extensions: ["zip", "tar", "gz", "zst", "tgz", "tzst"] }],
+      title: tr("openArchive"),
+      filters: [
+        {
+          name: "Archives",
+          extensions: ["zip", "tar", "gz", "zst", "tgz", "tzst", "7z", "rar", "001"],
+        },
+      ],
     });
     if (picked) await loadArchive(picked as string);
   }
   async function pickDest() {
     if (!isTauri) return desktopOnly();
-    const picked = await openDialog({ directory: true, title: "Extract to folder" });
+    const picked = await openDialog({ directory: true, title: tr("extractTo") });
     if (picked) setDestDir(picked as string);
   }
   async function pickOutput() {
     if (!isTauri) return desktopOnly();
     const picked = await saveDialog({
-      title: "Save archive as",
+      title: tr("saveAs"),
       defaultPath: outputPath ? `${outputPath}.${format}` : `archive.${format}`,
     });
-    if (picked) setOutputPath(picked.replace(new RegExp(`\\.${format.replace(".", "\\.")}$`, "i"), ""));
+    if (picked)
+      setOutputPath(
+        picked.replace(new RegExp(`\\.${format.replace(".", "\\.")}$`, "i"), "")
+      );
   }
 
   const totalInput = useMemo(() => items.reduce((s, i) => s + i.size, 0), [items]);
@@ -333,6 +528,8 @@ export default function App() {
         format,
         level,
         overwrite,
+        password: format === "zip" && password ? password : null,
+        splitMb: splitMb > 0 ? splitMb : null,
       });
       setCompressResult(report);
       await record(
@@ -360,12 +557,52 @@ export default function App() {
         archive: archivePath,
         dest: destDir,
         overwrite: extractOverwrite,
+        password: archivePassword || null,
       });
       setExtractResult(report);
       await record(
         "extract",
         baseName(archivePath),
         `${report.files} files · ${human(report.bytes_out)} extracted`,
+        report.output_path
+      );
+    } catch (e) {
+      const msg = String(e);
+      if (/password/i.test(msg)) {
+        setPasswordAsk({
+          retry: (entered) => {
+            setArchivePassword(entered);
+            void doExtract();
+          },
+        });
+      } else {
+        showToast(msg);
+      }
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  }
+
+  async function doExtractSelected() {
+    if (!isTauri) return desktopOnly();
+    if (!archivePath || !selected.size) return;
+    const dest = destDir || parentDir(archivePath);
+    setBusy(true);
+    setProgress(null);
+    try {
+      const report = await invoke<OpReport>("extract_selected", {
+        archive: archivePath,
+        dest,
+        entries: [...selected],
+        overwrite: extractOverwrite,
+        password: archivePassword || null,
+      });
+      showToast(tr("extractedToast", { n: report.files, dest: report.output_path }));
+      await record(
+        "extract",
+        baseName(archivePath),
+        `${report.files} selected files · ${human(report.bytes_out)}`,
         report.output_path
       );
     } catch (e) {
@@ -381,12 +618,17 @@ export default function App() {
     if (!archivePath) return;
     setBusy(true);
     try {
-      const report = await invoke<TestReport>("test_archive", { path: archivePath });
+      const report = await invoke<TestReport>("test_archive", {
+        path: archivePath,
+        password: archivePassword || null,
+      });
       setTestResult(report);
       await record(
         "test",
         baseName(archivePath),
-        report.ok ? `Integrity OK · ${report.entries} files verified` : `CORRUPT · ${report.error ?? ""}`,
+        report.ok
+          ? `Integrity OK · ${report.entries} files verified`
+          : `CORRUPT · ${report.error ?? ""}`,
         archivePath
       );
     } catch (e) {
@@ -428,26 +670,123 @@ export default function App() {
     if (isTauri) await invoke("cancel_current").catch(() => {});
   }
 
+  async function openPreview(entry: ArchiveEntry) {
+    setPreviewEntry(entry);
+    setPreview(null);
+    setEntrySha(null);
+    if (!isTauri || entry.is_dir || !previewKind(entry.name)) return;
+    const kind = previewKind(entry.name);
+    const cap = kind === "text" ? 512 * 1024 : 24 * 1024 * 1024;
+    try {
+      const data = await invoke<EntryPreview>("preview_entry", {
+        archive: archivePath,
+        entry: entry.name,
+        maxBytes: cap,
+        password: archivePassword || null,
+      });
+      setPreview(data);
+    } catch (e) {
+      showToast(String(e));
+    }
+  }
+
+  async function dragOut(entry: ArchiveEntry) {
+    if (!isTauri || entry.is_dir) return;
+    try {
+      const path = await invoke<string>("prepare_entry_file", {
+        archive: archivePath,
+        entry: entry.name,
+        password: archivePassword || null,
+      });
+      await startDrag({ item: [path], icon: path });
+    } catch (e) {
+      showToast(String(e));
+    }
+  }
+
+  async function runSearch(folder: string, query: string) {
+    if (!isTauri) return desktopOnly();
+    setSearching(true);
+    try {
+      const result = await invoke<SearchResult>("search_archives", {
+        folder,
+        query,
+      });
+      setSearchResult(result);
+    } catch (e) {
+      showToast(String(e));
+    } finally {
+      setSearching(false);
+    }
+  }
+
   const pct =
     progress && progress.bytes_total > 0
       ? Math.min(100, (progress.bytes_done / progress.bytes_total) * 100)
       : 0;
 
   const nav: { id: View; label: string; icon: string }[] = [
-    { id: "compress", label: "Compress", icon: ICONS.compress },
-    { id: "extract", label: "Extract", icon: ICONS.extract },
-    { id: "browse", label: "Browse", icon: ICONS.browse },
-    { id: "history", label: "History", icon: ICONS.history },
-    { id: "about", label: "About", icon: ICONS.about },
+    { id: "compress", label: tr("compress"), icon: ICONS.compress },
+    { id: "extract", label: tr("extract"), icon: ICONS.extract },
+    { id: "browse", label: tr("browse"), icon: ICONS.browse },
+    { id: "search", label: tr("search"), icon: ICONS.search },
+    { id: "history", label: tr("history"), icon: ICONS.history },
+    { id: "about", label: tr("about"), icon: ICONS.about },
   ];
 
-  const filteredEntries = useMemo(() => {
+  // Folder-like browse: derive immediate children of browseDir.
+  const browseRows = useMemo(() => {
     if (!archiveInfo) return [];
     const q = filter.trim().toLowerCase();
-    return q
-      ? archiveInfo.entries.filter((e) => e.name.toLowerCase().includes(q))
-      : archiveInfo.entries;
-  }, [archiveInfo, filter]);
+    if (q) {
+      return archiveInfo.entries
+        .filter((e) => e.name.toLowerCase().includes(q))
+        .map((e) => ({ entry: e, display: e.name, folder: null as string | null }));
+    }
+    const prefix = browseDir ? `${browseDir}/` : "";
+    const folders = new Map<string, { size: number; count: number }>();
+    const rows: { entry: ArchiveEntry; display: string; folder: string | null }[] = [];
+    for (const e of archiveInfo.entries) {
+      const name = e.name.replace(/\/$/, "");
+      if (prefix && !name.startsWith(prefix)) continue;
+      const rest = name.slice(prefix.length);
+      if (!rest) continue;
+      const slash = rest.indexOf("/");
+      if (slash >= 0) {
+        const folder = rest.slice(0, slash);
+        const agg = folders.get(folder) ?? { size: 0, count: 0 };
+        if (!e.is_dir) {
+          agg.size += e.size;
+          agg.count += 1;
+        }
+        folders.set(folder, agg);
+      } else if (!e.is_dir) {
+        rows.push({ entry: e, display: rest, folder: null });
+      } else if (!folders.has(rest)) {
+        folders.set(rest, { size: 0, count: 0 });
+      }
+    }
+    const folderRows = [...folders.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([folder, agg]) => ({
+        entry: {
+          name: prefix + folder,
+          size: agg.size,
+          compressed_size: null,
+          is_dir: true,
+        } as ArchiveEntry,
+        display: folder,
+        folder: prefix + folder,
+      }));
+    rows.sort((a, b) => a.display.localeCompare(b.display));
+    return [...folderRows, ...rows];
+  }, [archiveInfo, browseDir, filter]);
+
+  const crumbs = browseDir ? browseDir.split("/") : [];
+  const mediaPct =
+    analysis && analysis.total_bytes > 0
+      ? Math.round((analysis.media_bytes / analysis.total_bytes) * 100)
+      : 0;
 
   return (
     <div className="app">
@@ -456,9 +795,22 @@ export default function App() {
           <LogoMark size={26} />
           <span className="wordmark">BoltArc</span>
           <span className="version-chip">v{VERSION}</span>
-          <span className="titlebar-tag">fast · free · open source</span>
+          <span className="titlebar-tag">{tr("tagline")}</span>
         </div>
         <div className="window-controls">
+          <button
+            className="title-toggle"
+            aria-label={tr("language")}
+            onClick={() => setLang(lang === "en" ? "bn" : "en")}
+          >
+            {lang === "en" ? "বাংলা" : "EN"}
+          </button>
+          <button
+            aria-label={tr("theme")}
+            onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+          >
+            <Icon d={theme === "light" ? ICONS.moon : ICONS.sun} size={16} />
+          </button>
           <button aria-label="Minimize" onClick={() => isTauri && getCurrentWindow().minimize()}>–</button>
           <button aria-label="Maximize" onClick={() => isTauri && getCurrentWindow().toggleMaximize()}>□</button>
           <button aria-label="Close" className="close" onClick={() => isTauri && getCurrentWindow().close()}>✕</button>
@@ -467,22 +819,22 @@ export default function App() {
 
       <div className="shell">
         <nav className="rail">
-          <div className="rail-section">ARCHIVE</div>
+          <div className="rail-section">{tr("navArchive")}</div>
           {nav.slice(0, 3).map((n) => (
             <button key={n.id} className={`rail-item ${view === n.id ? "active" : ""}`} onClick={() => setView(n.id)}>
               <Icon d={n.icon} /> {n.label}
             </button>
           ))}
-          <div className="rail-section">LIBRARY</div>
-          {nav.slice(3).map((n) => (
+          <div className="rail-section">{tr("navLibrary")}</div>
+          {nav.slice(4).map((n) => (
             <button key={n.id} className={`rail-item ${view === n.id ? "active" : ""}`} onClick={() => setView(n.id)}>
               <Icon d={n.icon} /> {n.label}
               {n.id === "history" && history.length > 0 && <span className="rail-count">{history.length}</span>}
             </button>
           ))}
           <div className="rail-foot">
-            <div className="rail-shield"><Icon d={ICONS.shield} size={16} /> Zip-slip &amp; zip-bomb guarded</div>
-            <p>By Md. Shohrab Hossain<br />INFINISOFT TECHNOLOGY</p>
+            <div className="rail-shield"><Icon d={ICONS.shield} size={16} /> {tr("guarded")}</div>
+            <p>{tr("byLine")}<br />INFINISOFT TECHNOLOGY</p>
           </div>
         </nav>
 
@@ -491,13 +843,13 @@ export default function App() {
             <section>
               <div className="page-head">
                 <div>
-                  <div className="eyebrow">COMPRESS</div>
-                  <h1>Pack files at full speed.</h1>
-                  <p className="sub">Multithreaded zstd, smart store-for-media ZIP, no ads, no nagware — ever.</p>
+                  <div className="eyebrow">{tr("compress").toUpperCase()}</div>
+                  <h1>{tr("compressTitle")}</h1>
+                  <p className="sub">{tr("compressSub")}</p>
                 </div>
                 {items.length > 0 && (
                   <div className="head-stat">
-                    <strong>{items.length}</strong> item{items.length === 1 ? "" : "s"} · <strong>{human(totalInput)}</strong>
+                    <strong>{items.length}</strong> {tr("items", { n: "" }).replace(" item(s)", "")} · <strong>{human(totalInput)}</strong>
                   </div>
                 )}
               </div>
@@ -506,26 +858,26 @@ export default function App() {
                 <div className="col-main">
                   <div className={`dropzone ${dragging ? "dragging" : ""}`}>
                     <LogoMark size={44} />
-                    <p className="drop-title">Drop files or folders here</p>
-                    <p className="drop-sub">Bengali &amp; Unicode names, hidden files and nested folders all supported.</p>
+                    <p className="drop-title">{tr("dropHere")}</p>
+                    <p className="drop-sub">{tr("dropSub")}</p>
                     <div className="drop-actions">
-                      <button className="btn btn-dark" onClick={pickFiles}><Icon d={ICONS.file} size={16} /> Add files</button>
-                      <button className="btn btn-outline" onClick={pickFolder}><Icon d={ICONS.folder} size={16} /> Add folder</button>
+                      <button className="btn btn-dark" onClick={pickFiles}><Icon d={ICONS.file} size={16} /> {tr("addFiles")}</button>
+                      <button className="btn btn-outline" onClick={pickFolder}><Icon d={ICONS.folder} size={16} /> {tr("addFolder")}</button>
                     </div>
                   </div>
 
                   {items.length === 0 && (
                     <div className="feature-strip">
                       <div className="card feature-card">
-                        <strong>Multithreaded zstd</strong>
-                        <span>TAR.ZST uses every CPU core — the flagship fast format.</span>
+                        <strong>{tr("featZstd")}</strong>
+                        <span>{tr("featZstdSub")}</span>
                       </div>
                       <div className="card feature-card">
-                        <strong>Safe by default</strong>
-                        <span>Zip-slip, archive symlinks and zip bombs are refused before writing.</span>
+                        <strong>{tr("featSafe")}</strong>
+                        <span>{tr("featSafeSub")}</span>
                       </div>
                       <div className="card feature-card">
-                        <strong>CLI included</strong>
+                        <strong>{tr("featCli")}</strong>
                         <span className="mono">boltarc compress · extract · bench</span>
                       </div>
                     </div>
@@ -548,9 +900,9 @@ export default function App() {
                         </div>
                       ))}
                       <div className="list-foot">
-                        <span>{items.length} item{items.length === 1 ? "" : "s"}</span>
-                        <span className="mono">{human(totalInput)} total</span>
-                        <button className="link-btn" onClick={() => setItems([])}>Clear all</button>
+                        <span>{tr("items", { n: items.length })}</span>
+                        <span className="mono">{human(totalInput)} {tr("total")}</span>
+                        <button className="link-btn" onClick={() => setItems([])}>{tr("clearAll")}</button>
                       </div>
                     </div>
                   )}
@@ -560,13 +912,13 @@ export default function App() {
                       <div className="progress-top">
                         <span className="mono">{pct.toFixed(1)}%</span>
                         <span className="progress-file">{progress.current_file}</span>
-                        <button className="link-btn danger" onClick={cancel}>Cancel</button>
+                        <button className="link-btn danger" onClick={cancel}>{tr("cancel")}</button>
                       </div>
                       <div className="progress-track"><div className="progress-bar" style={{ width: `${pct}%` }} /></div>
                       <div className="progress-meta mono">
                         {human(progress.bytes_done)} / {human(progress.bytes_total)} · {human(progress.speed_bps)}/s
-                        {progress.eta_secs != null && ` · ~${Math.ceil(progress.eta_secs)}s left`}
-                        {` · file ${progress.files_done}/${progress.files_total}`}
+                        {progress.eta_secs != null && ` · ~${Math.ceil(progress.eta_secs)}s ${tr("left")}`}
+                        {` · ${tr("fileOf", { a: progress.files_done, b: progress.files_total })}`}
                       </div>
                     </div>
                   )}
@@ -578,26 +930,26 @@ export default function App() {
                         <span className="mono muted">{(compressResult.elapsed_ms / 1000).toFixed(2)}s</span>
                       </div>
                       <div className="result-stats">
-                        <div><label>Original</label><strong>{human(compressResult.bytes_in)}</strong></div>
-                        <div><label>Archive</label><strong>{human(compressResult.bytes_out)}</strong></div>
-                        <div><label>Saved</label><strong>{compressResult.ratio_percent != null ? `${(100 - compressResult.ratio_percent).toFixed(1)}%` : "—"}</strong></div>
-                        <div><label>Files</label><strong>{compressResult.files}</strong></div>
+                        <div><label>{tr("original")}</label><strong>{human(compressResult.bytes_in)}</strong></div>
+                        <div><label>{tr("archive")}</label><strong>{human(compressResult.bytes_out)}</strong></div>
+                        <div><label>{tr("saved")}</label><strong>{compressResult.ratio_percent != null ? `${(100 - compressResult.ratio_percent).toFixed(1)}%` : "—"}</strong></div>
+                        <div><label>{tr("files")}</label><strong>{compressResult.files}</strong></div>
                       </div>
                       {sha && <div className="sha mono">SHA-256&nbsp; {sha}</div>}
                       <div className="result-actions">
-                        <button className="btn btn-dark small" onClick={() => openFolder(compressResult.output_path)}>Open folder</button>
-                        {!sha && <button className="btn btn-outline small" onClick={() => doSha(compressResult.output_path, setSha)}>SHA-256 checksum</button>}
+                        <button className="btn btn-dark small" onClick={() => openFolder(compressResult.output_path)}>{tr("openFolder")}</button>
+                        {!sha && <button className="btn btn-outline small" onClick={() => doSha(compressResult.output_path, setSha)}>{tr("shaChecksum")}</button>}
                       </div>
                     </div>
                   )}
                 </div>
 
                 <aside className="card options-card">
-                  <div className="options-label">FORMAT</div>
+                  <div className="options-label">{tr("format")}</div>
                   {([
-                    ["tar.zst", "TAR.ZST", "Fastest. Multithreaded zstd — best speed and size.", "RECOMMENDED"],
-                    ["zip", "ZIP", "Universal. Photos & video stored instantly, text deflated.", ""],
-                    ["tar.gz", "TAR.GZ", "Classic gzip for maximum compatibility.", ""],
+                    ["tar.zst", "TAR.ZST", tr("fmtZstDesc"), tr("recommended")],
+                    ["zip", "ZIP", tr("fmtZipDesc"), ""],
+                    ["tar.gz", "TAR.GZ", tr("fmtGzDesc"), ""],
                   ] as [Format, string, string, string][]).map(([f, label, desc, badge]) => (
                     <button key={f} className={`format-option ${format === f ? "selected" : ""}`} onClick={() => setFormat(f)}>
                       <span className="format-top"><strong>{label}</strong>{badge && <span className="badge">{badge}</span>}</span>
@@ -605,31 +957,31 @@ export default function App() {
                     </button>
                   ))}
 
-                  <div className="options-label">LEVEL</div>
+                  <div className="options-label">{tr("level")}</div>
                   <div className="segmented">
                     {(["fast", "balanced", "max"] as Level[]).map((l) => (
                       <button key={l} className={level === l ? "active" : ""} onClick={() => setLevel(l)}>
-                        {l === "fast" ? "Fast" : l === "balanced" ? "Balanced" : "Max"}
+                        {tr(l)}
                       </button>
                     ))}
                   </div>
 
-                  <div className="options-label">SAVE AS</div>
+                  <div className="options-label">{tr("saveAs")}</div>
                   <div className="output-row">
-                    <input value={outputPath} placeholder="Save location…"
+                    <input value={outputPath} placeholder={tr("saveLocation")}
                       onChange={(e) => setOutputPath(e.target.value)} />
                     <span className="output-ext mono">.{format}</span>
-                    <button className="btn btn-outline small" onClick={pickOutput}>Browse</button>
+                    <button className="btn btn-outline small" onClick={pickOutput}>{tr("browseBtn")}</button>
                   </div>
                   <label className="check-row">
                     <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
-                    Replace existing archive
+                    {tr("replaceExisting")}
                   </label>
 
                   <button className="btn btn-amber big" disabled={busy || !items.length || !outputPath} onClick={doCompress}>
-                    {busy ? "Compressing…" : `Compress${items.length ? ` ${items.length} item${items.length === 1 ? "" : "s"}` : ""}`}
+                    {busy ? tr("compressing") : items.length ? tr("compressN", { n: items.length }) : tr("compressBtn")}
                   </button>
-                  <p className="options-note">Already-compressed media (JPG, MP4…) is stored, not re-deflated — that is where the speed comes from.</p>
+                  <p className="options-note">{tr("mediaNote")}</p>
                 </aside>
               </div>
             </section>
@@ -639,37 +991,37 @@ export default function App() {
             <section>
               <div className="page-head">
                 <div>
-                  <div className="eyebrow">EXTRACT</div>
-                  <h1>Unpack safely.</h1>
-                  <p className="sub">Every path is validated before a single byte is written. Traversal entries and archive symlinks are refused.</p>
+                  <div className="eyebrow">{tr("extract").toUpperCase()}</div>
+                  <h1>{tr("extractTitle")}</h1>
+                  <p className="sub">{tr("extractSub")}</p>
                 </div>
               </div>
               <div className={`dropzone slim ${dragging ? "dragging" : ""}`}>
-                <p className="drop-title">{archivePath ? baseName(archivePath) : "Drop an archive here"}</p>
-                <p className="drop-sub">{archivePath || "ZIP · TAR · TAR.GZ · TAR.ZST"}</p>
+                <p className="drop-title">{archivePath ? baseName(archivePath) : tr("dropArchive")}</p>
+                <p className="drop-sub">{archivePath || "ZIP · TAR · TAR.GZ · TAR.ZST · 7Z · RAR"}</p>
                 <div className="drop-actions">
-                  <button className="btn btn-dark" onClick={pickArchive}>Open archive…</button>
-                  {archiveInfo && <button className="btn btn-outline" onClick={() => setView("browse")}>Browse contents</button>}
+                  <button className="btn btn-dark" onClick={pickArchive}>{tr("openArchive")}</button>
+                  {archiveInfo && <button className="btn btn-outline" onClick={() => setView("browse")}>{tr("browseContents")}</button>}
                 </div>
               </div>
               {archiveInfo && (
                 <div className="card info-strip">
-                  <span><strong>{archiveInfo.entries.filter((e) => !e.is_dir).length}</strong> files</span>
-                  <span><strong>{human(archiveInfo.total_size)}</strong> uncompressed</span>
-                  <span><strong>{human(archiveInfo.archive_size)}</strong> archive</span>
+                  <span><strong>{archiveInfo.entries.filter((e) => !e.is_dir).length}</strong> {tr("filesCount")}</span>
+                  <span><strong>{human(archiveInfo.total_size)}</strong> {tr("uncompressed")}</span>
+                  <span><strong>{human(archiveInfo.archive_size)}</strong> {tr("archive").toLowerCase()}</span>
                   <span className="badge outline">{String(archiveInfo.format).toUpperCase()}</span>
                   {archiveInfo.warnings.map((w) => <span key={w} className="warning">⚠ {w}</span>)}
                 </div>
               )}
               <div className="card form-card">
-                <div className="options-label">EXTRACT TO</div>
+                <div className="options-label">{tr("extractTo")}</div>
                 <div className="output-row">
-                  <input value={destDir} placeholder="Destination folder…" onChange={(e) => setDestDir(e.target.value)} />
-                  <button className="btn btn-outline small" onClick={pickDest}>Browse</button>
+                  <input value={destDir} placeholder={tr("destFolder")} onChange={(e) => setDestDir(e.target.value)} />
+                  <button className="btn btn-outline small" onClick={pickDest}>{tr("browseBtn")}</button>
                 </div>
                 <label className="check-row">
                   <input type="checkbox" checked={extractOverwrite} onChange={(e) => setExtractOverwrite(e.target.checked)} />
-                  Overwrite existing files
+                  {tr("overwriteFiles")}
                 </label>
                 {busy && progress && (
                   <>
@@ -679,16 +1031,16 @@ export default function App() {
                 )}
                 <div className="form-actions">
                   <button className="btn btn-amber" disabled={busy || !archivePath || !destDir} onClick={doExtract}>
-                    {busy ? "Extracting…" : "Extract"}
+                    {busy ? tr("extracting") : tr("extract")}
                   </button>
-                  {busy && <button className="btn btn-outline" onClick={cancel}>Cancel</button>}
+                  {busy && <button className="btn btn-outline" onClick={cancel}>{tr("cancel")}</button>}
                 </div>
                 {extractResult && (
                   <div className="result-inline">
                     <span className="result-check"><Icon d={ICONS.check} size={15} /></span>
-                    {extractResult.files} files · {human(extractResult.bytes_out)} · {(extractResult.elapsed_ms / 1000).toFixed(2)}s
-                    {extractResult.skipped_links > 0 && ` · ${extractResult.skipped_links} link entries skipped`}
-                    <button className="link-btn" onClick={() => openFolder(extractResult.output_path)}>Open folder</button>
+                    {extractResult.files} {tr("filesCount")} · {human(extractResult.bytes_out)} · {(extractResult.elapsed_ms / 1000).toFixed(2)}s
+                    {extractResult.skipped_links > 0 && ` · ${extractResult.skipped_links} ${tr("linksSkipped")}`}
+                    <button className="link-btn" onClick={() => openFolder(extractResult.output_path)}>{tr("openFolder")}</button>
                   </div>
                 )}
               </div>
@@ -699,69 +1051,258 @@ export default function App() {
             <section>
               <div className="page-head">
                 <div>
-                  <div className="eyebrow">BROWSE</div>
-                  <h1>Look inside, extract nothing.</h1>
-                  <p className="sub">Inspect contents, verify integrity and checksum any archive.</p>
+                  <div className="eyebrow">{tr("browse").toUpperCase()}</div>
+                  <h1>{tr("browseTitle")}</h1>
+                  <p className="sub">{tr("browseSub")}</p>
                 </div>
-                <button className="btn btn-dark" onClick={pickArchive}>Open archive…</button>
+                <button className="btn btn-dark" onClick={pickArchive}>{tr("openArchive")}</button>
               </div>
               {!archiveInfo && (
                 <div className="dropzone slim">
                   <LogoMark size={40} />
-                  <p className="drop-title">No archive open</p>
-                  <p className="drop-sub">Drop a ZIP, TAR, TAR.GZ or TAR.ZST file anywhere in this window.</p>
+                  <p className="drop-title">{tr("noArchive")}</p>
+                  <p className="drop-sub">{tr("noArchiveSub")}</p>
                 </div>
               )}
               {archiveInfo && (
                 <>
                   <div className="card info-strip">
                     <strong>{baseName(archiveInfo.path)}</strong>
-                    <span>{archiveInfo.entries.length} entries</span>
+                    <span>{archiveInfo.entries.length} {tr("entries")}</span>
                     <span>{human(archiveInfo.total_size)} → {human(archiveInfo.archive_size)}</span>
-                    {archiveInfo.ratio_percent != null && <span>{archiveInfo.ratio_percent.toFixed(1)}% of original</span>}
+                    {archiveInfo.ratio_percent != null && <span>{archiveInfo.ratio_percent.toFixed(1)}% {tr("ofOriginal")}</span>}
+                    <span className="badge outline">{String(archiveInfo.format).toUpperCase()}</span>
                     {archiveInfo.warnings.map((w) => <span key={w} className="warning">⚠ {w}</span>)}
                   </div>
                   <div className="browse-tools">
                     <label className="search-box">
                       <Icon d={ICONS.search} size={15} />
-                      <input placeholder="Filter files…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+                      <input placeholder={tr("filterFiles")} value={filter} onChange={(e) => setFilter(e.target.value)} />
                     </label>
                     <button className="btn btn-outline small" disabled={busy} onClick={doTest}>
-                      <Icon d={ICONS.shield} size={15} /> Test integrity
+                      <Icon d={ICONS.shield} size={15} /> {tr("testIntegrity")}
                     </button>
                     <button className="btn btn-outline small" onClick={() => doSha(archivePath, setArchiveSha)}>SHA-256</button>
-                    <button className="btn btn-amber small" onClick={() => setView("extract")}>Extract…</button>
+                    <button className="btn btn-amber small" onClick={() => setView("extract")}>{tr("extractDots")}</button>
                   </div>
                   {testResult && (
                     <div className={`test-banner ${testResult.ok ? "ok" : "bad"}`}>
                       {testResult.ok
-                        ? `✓ Integrity OK — ${testResult.entries} files, ${human(testResult.bytes_checked)} verified`
-                        : `✗ Corrupt archive — ${testResult.error ?? "verification failed"}`}
+                        ? tr("integrityOk", { n: testResult.entries, size: human(testResult.bytes_checked) })
+                        : tr("corrupt", { err: testResult.error ?? "" })}
                     </div>
                   )}
                   {archiveSha && <div className="sha mono card">SHA-256&nbsp; {archiveSha}</div>}
-                  <div className="card table-card">
-                    <table>
-                      <thead><tr><th>Name</th><th className="num">Size</th><th className="num">Packed</th><th className="num">Ratio</th></tr></thead>
-                      <tbody>
-                        {filteredEntries.slice(0, 500).map((e, i) => (
-                          <tr key={`${e.name}-${i}`} className={e.is_dir ? "dir-row" : ""}>
-                            <td className="entry-name">{e.is_dir ? "▸ " : ""}{e.name}</td>
-                            <td className="num mono">{e.is_dir ? "—" : human(e.size)}</td>
-                            <td className="num mono">{e.compressed_size != null ? human(e.compressed_size) : "—"}</td>
-                            <td className="num mono">
-                              {e.compressed_size != null && e.size > 0
-                                ? `${((e.compressed_size / e.size) * 100).toFixed(0)}%`
-                                : "—"}
-                            </td>
-                          </tr>
+
+                  <div className="browse-layout">
+                    <div className="card table-card">
+                      <div className="crumb-bar">
+                        <button
+                          className="icon-btn"
+                          aria-label={tr("up")}
+                          disabled={!browseDir}
+                          onClick={() => setBrowseDir(crumbs.slice(0, -1).join("/"))}
+                        >
+                          <Icon d={ICONS.up} size={15} />
+                        </button>
+                        <button className="crumb" onClick={() => setBrowseDir("")}>
+                          {baseName(archiveInfo.path)}
+                        </button>
+                        {crumbs.map((c, i) => (
+                          <span key={i} className="crumb-wrap">
+                            <span className="crumb-sep">/</span>
+                            <button
+                              className="crumb"
+                              onClick={() => setBrowseDir(crumbs.slice(0, i + 1).join("/"))}
+                            >
+                              {c}
+                            </button>
+                          </span>
                         ))}
-                      </tbody>
-                    </table>
-                    {filteredEntries.length > 500 && (
-                      <div className="list-foot">Showing first 500 of {filteredEntries.length} entries — filter to narrow down.</div>
+                        <span className="crumb-hint">{tr("dragHint")}</span>
+                      </div>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th className="check-col">
+                              <input
+                                type="checkbox"
+                                aria-label={tr("selectAll")}
+                                checked={
+                                  browseRows.length > 0 &&
+                                  browseRows.every((r) => selected.has(r.entry.name))
+                                }
+                                onChange={(e) => {
+                                  const next = new Set(selected);
+                                  for (const r of browseRows) {
+                                    if (e.target.checked) next.add(r.entry.name);
+                                    else next.delete(r.entry.name);
+                                  }
+                                  setSelected(next);
+                                }}
+                              />
+                            </th>
+                            <th>{tr("name")}</th>
+                            <th className="num">{tr("size")}</th>
+                            <th className="num">{tr("packed")}</th>
+                            <th className="num">{tr("ratio")}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {browseRows.slice(0, 500).map((row) => {
+                            const e = row.entry;
+                            return (
+                              <tr
+                                key={e.name}
+                                className={`${e.is_dir ? "dir-row" : ""} ${previewEntry?.name === e.name ? "selected-row" : ""}`}
+                                draggable={!e.is_dir}
+                                onDragStart={(ev) => {
+                                  ev.preventDefault();
+                                  void dragOut(e);
+                                }}
+                                onClick={() => {
+                                  if (row.folder) setBrowseDir(row.folder);
+                                  else void openPreview(e);
+                                }}
+                              >
+                                <td className="check-col" onClick={(ev) => ev.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    checked={selected.has(e.name)}
+                                    onChange={(ev) => {
+                                      const next = new Set(selected);
+                                      if (ev.target.checked) next.add(e.name);
+                                      else next.delete(e.name);
+                                      setSelected(next);
+                                    }}
+                                  />
+                                </td>
+                                <td className="entry-name">
+                                  <span className="entry-icon">
+                                    <Icon d={e.is_dir ? ICONS.folder : ICONS.file} size={15} />
+                                  </span>
+                                  {row.display}
+                                  {e.is_dir ? "/" : ""}
+                                </td>
+                                <td className="num mono">{human(e.size)}</td>
+                                <td className="num mono">
+                                  {e.compressed_size != null ? human(e.compressed_size) : "—"}
+                                </td>
+                                <td className="num mono">
+                                  {e.compressed_size != null && e.size > 0
+                                    ? `${((e.compressed_size / e.size) * 100).toFixed(0)}%`
+                                    : "—"}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                      {browseRows.length > 500 && (
+                        <div className="list-foot">
+                          {tr("showingFirst", { n: browseRows.length })}
+                        </div>
+                      )}
+                      {browseRows.length === 0 && (
+                        <div className="list-foot">{tr("noMatch", { q: filter })}</div>
+                      )}
+                      {selected.size > 0 && (
+                        <div className="list-foot">
+                          <button
+                            className="btn btn-amber small"
+                            disabled={busy}
+                            onClick={doExtractSelected}
+                          >
+                            {tr("extractSelected", { n: selected.size })}
+                          </button>
+                          <button className="link-btn" onClick={() => setSelected(new Set())}>
+                            {tr("clearAll")}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {previewEntry && (
+                      <aside className="card preview-card">
+                        <div className="preview-head">
+                          <strong>{baseName(previewEntry.name)}</strong>
+                          <button
+                            className="icon-btn"
+                            aria-label={tr("cancel")}
+                            onClick={() => {
+                              setPreviewEntry(null);
+                              setPreview(null);
+                            }}
+                          >
+                            <Icon d={ICONS.x} size={15} />
+                          </button>
+                        </div>
+                        <div className="preview-meta mono">
+                          {human(previewEntry.size)}
+                          {previewEntry.compressed_size != null &&
+                            ` · ${human(previewEntry.compressed_size)} ${tr("packed").toLowerCase()}`}
+                        </div>
+                        {previewKind(previewEntry.name) === "image" && preview && (
+                          <img
+                            className="preview-img"
+                            alt={baseName(previewEntry.name)}
+                            src={`data:${mimeOf(previewEntry.name)};base64,${preview.base64}`}
+                          />
+                        )}
+                        {previewKind(previewEntry.name) === "pdf" && preview && (
+                          <iframe
+                            className="preview-pdf"
+                            title={baseName(previewEntry.name)}
+                            src={`data:application/pdf;base64,${preview.base64}`}
+                          />
+                        )}
+                        {previewKind(previewEntry.name) === "text" && preview && (
+                          <pre className="preview-text">
+                            {new TextDecoder().decode(
+                              Uint8Array.from(atob(preview.base64), (c) => c.charCodeAt(0))
+                            )}
+                          </pre>
+                        )}
+                        {!previewKind(previewEntry.name) && (
+                          <p className="preview-none">{tr("noPreview")}</p>
+                        )}
+                        {preview?.truncated && (
+                          <p className="preview-none">{tr("previewTruncated")}</p>
+                        )}
+                        {entrySha && <div className="sha mono">SHA-256&nbsp; {entrySha}</div>}
+                        <div className="result-actions">
+                          <button
+                            className="btn btn-dark small"
+                            onClick={async () => {
+                              setSelected(new Set([previewEntry.name]));
+                            }}
+                          >
+                            {tr("extractThis")}
+                          </button>
+                          {!entrySha && (
+                            <button
+                              className="btn btn-outline small"
+                              onClick={async () => {
+                                if (!isTauri) return desktopOnly();
+                                try {
+                                  setEntrySha(
+                                    await invoke<string>("entry_sha256", {
+                                      archive: archivePath,
+                                      entry: previewEntry.name,
+                                      password: archivePassword || null,
+                                    })
+                                  );
+                                } catch (e) {
+                                  showToast(String(e));
+                                }
+                              }}
+                            >
+                              SHA-256
+                            </button>
+                          )}
+                        </div>
+                      </aside>
                     )}
-                    {filteredEntries.length === 0 && <div className="list-foot">No entries match “{filter}”.</div>}
                   </div>
                 </>
               )}
@@ -772,23 +1313,23 @@ export default function App() {
             <section>
               <div className="page-head">
                 <div>
-                  <div className="eyebrow">HISTORY</div>
-                  <h1>Recent work.</h1>
-                  <p className="sub">Stored only on this PC. Nothing leaves your machine.</p>
+                  <div className="eyebrow">{tr("history").toUpperCase()}</div>
+                  <h1>{tr("historyTitle")}</h1>
+                  <p className="sub">{tr("historySub")}</p>
                 </div>
                 {history.length > 0 && (
                   <button className="btn btn-outline small" onClick={async () => {
                     if (isTauri) await invoke("clear_history").catch(() => {});
                     setHistory([]);
-                  }}>Clear history</button>
+                  }}>{tr("clearHistory")}</button>
                 )}
               </div>
               {history.length === 0 ? (
                 <div className="dropzone slim">
-                  <p className="drop-title">Nothing here yet</p>
-                  <p className="drop-sub">Compress or extract something and it will show up here.</p>
+                  <p className="drop-title">{tr("nothingYet")}</p>
+                  <p className="drop-sub">{tr("nothingSub")}</p>
                   <div className="drop-actions">
-                    <button className="btn btn-dark" onClick={() => setView("compress")}>Compress files</button>
+                    <button className="btn btn-dark" onClick={() => setView("compress")}>{tr("compressBtn")}</button>
                   </div>
                 </div>
               ) : (
@@ -801,7 +1342,7 @@ export default function App() {
                         <span className="file-path">{h.detail}</span>
                       </span>
                       <span className="file-size">{new Date(h.timestamp_ms).toLocaleString()}</span>
-                      <button className="link-btn" onClick={() => openFolder(h.path)}>Open</button>
+                      <button className="link-btn" onClick={() => openFolder(h.path)}>{tr("open")}</button>
                     </div>
                   ))}
                 </div>
@@ -813,50 +1354,53 @@ export default function App() {
             <section className="about">
               <LogoMark size={72} />
               <h1>BoltArc</h1>
-              <p className="about-tag">A fast, free, open-source archive manager for Windows.</p>
-              <p className="about-body">
-                BoltArc packs and unpacks ZIP, TAR.ZST, TAR.GZ and TAR archives with a Rust core:
-                multithreaded zstd, smart store-for-media ZIP, zip-slip and zip-bomb protection,
-                integrity testing and SHA-256 checksums — plus a companion CLI for scripts.
-                No ads. No nagware. No “please buy” popups. MIT licensed, forever free.
-              </p>
+              <p className="about-tag">{tr("aboutTag")}</p>
+              <p className="about-body">{tr("aboutBody")}</p>
               <div className="about-grid">
-                <div className="card about-card"><label>VERSION</label><strong>{VERSION}</strong></div>
-                <div className="card about-card"><label>LICENSE</label><strong>MIT — free &amp; open source</strong></div>
-                <div className="card about-card"><label>BUILT WITH</label><strong>Rust · Tauri · React</strong></div>
-                <div className="card about-card"><label>CLI INCLUDED</label><strong className="mono">boltarc compress / extract / bench</strong></div>
+                <div className="card about-card"><label>{tr("version")}</label><strong>{VERSION}</strong></div>
+                <div className="card about-card"><label>{tr("license")}</label><strong>{tr("licenseVal")}</strong></div>
+                <div className="card about-card"><label>{tr("builtWith")}</label><strong>Rust · Tauri · React</strong></div>
+                <div className="card about-card"><label>{tr("cliIncluded")}</label><strong className="mono">boltarc compress / extract / bench</strong></div>
               </div>
               <div className="card credit-card">
-                <label>WINDOWS EXPLORER</label>
-                <strong className="credit-name">Right-click menu</strong>
-                <span>
-                  “⚡ Compress with BoltArc” on files &amp; folders, “⚡ Extract with
-                  BoltArc” on archives. Per-user, no admin needed. On Windows 11 it
-                  lives under “Show more options”.
-                </span>
+                <label>{tr("appearance")}</label>
+                <strong className="credit-name">{tr("theme")} · {tr("language")}</strong>
+                <div className="credit-links">
+                  <div className="segmented">
+                    <button className={theme === "light" ? "active" : ""} onClick={() => setTheme("light")}>{tr("light")}</button>
+                    <button className={theme === "dark" ? "active" : ""} onClick={() => setTheme("dark")}>{tr("dark")}</button>
+                  </div>
+                  <div className="segmented">
+                    <button className={lang === "en" ? "active" : ""} onClick={() => setLang("en")}>English</button>
+                    <button className={lang === "bn" ? "active" : ""} onClick={() => setLang("bn")}>বাংলা</button>
+                  </div>
+                </div>
+              </div>
+              <div className="card credit-card">
+                <label>{tr("explorer")}</label>
+                <strong className="credit-name">{tr("rightClickMenu")}</strong>
+                <span>{tr("rightClickDesc")}</span>
                 <div className="credit-links">
                   <button
                     className="btn btn-dark"
                     disabled={!isTauri || !ctxMenu?.supported}
                     onClick={toggleContextMenu}
                   >
-                    {ctxMenu?.enabled
-                      ? "Remove Explorer right-click menu"
-                      : "Add Explorer right-click menu"}
+                    {ctxMenu?.enabled ? tr("removeMenu") : tr("addMenu")}
                   </button>
                 </div>
                 {ctxMenu && (
                   <p className="copyright">
                     {ctxMenu.supported
                       ? ctxMenu.enabled
-                        ? "Status: added ✓"
-                        : "Status: not added yet"
-                      : "Available in the Windows app"}
+                        ? tr("menuAdded")
+                        : tr("menuNotAdded")
+                      : tr("menuWindowsOnly")}
                   </p>
                 )}
               </div>
               <div className="card credit-card">
-                <label>CREATED BY</label>
+                <label>{tr("createdBy")}</label>
                 <strong className="credit-name">Md. Shohrab Hossain</strong>
                 <span>INFINISOFT TECHNOLOGY</span>
                 <div className="credit-links">
@@ -873,7 +1417,7 @@ export default function App() {
 
       <footer className="statusbar">
         <span className={`status-dot ${busy ? "busy" : ""}`} />
-        <span>{busy ? "Working…" : "Ready"}</span>
+        <span>{busy ? tr("working") : tr("ready")}</span>
         {progress && busy && (
           <span className="mono">{human(progress.speed_bps)}/s · {pct.toFixed(0)}%</span>
         )}
@@ -881,12 +1425,60 @@ export default function App() {
           {archiveInfo
             ? `${baseName(archiveInfo.path)} · ${human(archiveInfo.archive_size)}`
             : items.length
-              ? `${items.length} items · ${human(totalInput)}`
-              : "ZIP · TAR.ZST · TAR.GZ"}
+              ? `${items.length} · ${human(totalInput)}`
+              : "ZIP · TAR.ZST · TAR.GZ · 7Z · RAR"}
         </span>
       </footer>
 
+      {passwordAsk && (
+        <PasswordModal
+          label={tr("passwordPrompt")}
+          unlockLabel={tr("unlock")}
+          cancelLabel={tr("cancel")}
+          onCancel={() => setPasswordAsk(null)}
+          onSubmit={(pw) => {
+            const ask = passwordAsk;
+            setPasswordAsk(null);
+            ask.retry(pw);
+          }}
+        />
+      )}
       {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}
+
+function PasswordModal(props: {
+  label: string;
+  unlockLabel: string;
+  cancelLabel: string;
+  onCancel: () => void;
+  onSubmit: (pw: string) => void;
+}) {
+  const [pw, setPw] = useState("");
+  return (
+    <div className="modal-backdrop" onClick={props.onCancel}>
+      <div className="card modal" onClick={(e) => e.stopPropagation()}>
+        <p className="modal-title">🔒 {props.label}</p>
+        <input
+          type="password"
+          autoFocus
+          value={pw}
+          onChange={(e) => setPw(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && pw) props.onSubmit(pw);
+            if (e.key === "Escape") props.onCancel();
+          }}
+        />
+        <div className="form-actions">
+          <button className="btn btn-amber" disabled={!pw} onClick={() => props.onSubmit(pw)}>
+            {props.unlockLabel}
+          </button>
+          <button className="btn btn-outline" onClick={props.onCancel}>
+            {props.cancelLabel}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

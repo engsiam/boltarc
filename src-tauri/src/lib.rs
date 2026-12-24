@@ -3,8 +3,9 @@
 //! shared with the `boltarc` CLI.
 
 use boltarc_core::{
-    compress, detect_format, extract, human_bytes, list, sha256_file, test, ArchiveInfo,
-    CancelToken, CompressOptions, ExtractOptions, Format, Level, OpReport, Progress, TestReport,
+    compress, detect_format, extract, human_bytes, list, read_entry, sha256_entry, sha256_file,
+    test, ArchiveInfo, CancelToken, CompressOptions, ExtractOptions, Format, Level, OpReport,
+    Progress, TestReport,
 };
 mod context_menu;
 mod launch;
@@ -134,7 +135,10 @@ async fn compress_files(
     format: String,
     level: String,
     overwrite: bool,
+    password: Option<String>,
+    split_mb: Option<u64>,
 ) -> Result<OpReport, String> {
+    let _ = (&password, &split_mb); // wired up in v0.3
     let token = begin_job(&state);
     let emitter = progress_emitter(app);
     let input_paths: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
@@ -142,6 +146,7 @@ async fn compress_files(
         format: parse_format(&format)?,
         level: parse_level(&level),
         overwrite,
+        ..Default::default()
     };
     tauri::async_runtime::spawn_blocking(move || {
         compress(
@@ -158,7 +163,8 @@ async fn compress_files(
 }
 
 #[tauri::command]
-async fn list_archive(path: String) -> Result<ArchiveInfo, String> {
+async fn list_archive(path: String, password: Option<String>) -> Result<ArchiveInfo, String> {
+    let _ = &password;
     tauri::async_runtime::spawn_blocking(move || {
         list(&PathBuf::from(path)).map_err(|e| e.to_string())
     })
@@ -173,7 +179,9 @@ async fn extract_archive(
     archive: String,
     dest: String,
     overwrite: bool,
+    password: Option<String>,
 ) -> Result<OpReport, String> {
+    let _ = &password;
     let token = begin_job(&state);
     let emitter = progress_emitter(app);
     tauri::async_runtime::spawn_blocking(move || {
@@ -194,7 +202,8 @@ async fn extract_archive(
 }
 
 #[tauri::command]
-async fn test_archive(path: String) -> Result<TestReport, String> {
+async fn test_archive(path: String, password: Option<String>) -> Result<TestReport, String> {
+    let _ = &password;
     tauri::async_runtime::spawn_blocking(move || {
         test(&PathBuf::from(path)).map_err(|e| e.to_string())
     })
@@ -206,6 +215,135 @@ async fn test_archive(path: String) -> Result<TestReport, String> {
 async fn sha256_archive(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         sha256_file(&PathBuf::from(path)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Extract only the selected entries (Browse view checkboxes).
+#[tauri::command]
+async fn extract_selected(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    archive: String,
+    dest: String,
+    entries: Vec<String>,
+    overwrite: bool,
+    password: Option<String>,
+) -> Result<OpReport, String> {
+    let _ = &password;
+    let token = begin_job(&state);
+    let emitter = progress_emitter(app);
+    tauri::async_runtime::spawn_blocking(move || {
+        extract(
+            &PathBuf::from(archive),
+            &PathBuf::from(dest),
+            &ExtractOptions {
+                overwrite,
+                only: Some(entries),
+                ..Default::default()
+            },
+            Some(&emitter),
+            &token,
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Debug, Serialize)]
+struct EntryPreview {
+    /// Base64 of the (possibly truncated) entry bytes.
+    base64: String,
+    truncated: bool,
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        out.push(TABLE[(b[0] >> 2) as usize] as char);
+        out.push(TABLE[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(b[2] & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Preview one entry without extracting (images / text / PDF in the UI).
+#[tauri::command]
+async fn preview_entry(
+    archive: String,
+    entry: String,
+    max_bytes: u64,
+    password: Option<String>,
+) -> Result<EntryPreview, String> {
+    let _ = &password;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (bytes, truncated) =
+            read_entry(&PathBuf::from(archive), &entry, max_bytes).map_err(|e| e.to_string())?;
+        Ok(EntryPreview {
+            base64: base64_encode(&bytes),
+            truncated,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn entry_sha256(
+    archive: String,
+    entry: String,
+    password: Option<String>,
+) -> Result<String, String> {
+    let _ = &password;
+    tauri::async_runtime::spawn_blocking(move || {
+        sha256_entry(&PathBuf::from(archive), &entry).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Extract one entry into a temp folder and return its path
+/// (used by drag-out to Explorer and "open preview externally").
+#[tauri::command]
+async fn prepare_entry_file(
+    archive: String,
+    entry: String,
+    password: Option<String>,
+) -> Result<String, String> {
+    let _ = &password;
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = std::env::temp_dir().join("boltarc-drag");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        extract(
+            &PathBuf::from(&archive),
+            &dir,
+            &ExtractOptions {
+                overwrite: true,
+                only: Some(vec![entry.clone()]),
+                ..Default::default()
+            },
+            None,
+            &CancelToken::new(),
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(dir.join(&entry).to_string_lossy().to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -328,6 +466,7 @@ pub fn run() {
     let intent = launch::parse_args(std::env::args().skip(1));
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_drag::init())
         .manage(AppState {
             current_cancel: Mutex::new(None),
             initial_intent: Mutex::new(intent),
@@ -346,6 +485,10 @@ pub fn run() {
             get_history,
             record_history,
             clear_history,
+            extract_selected,
+            preview_entry,
+            entry_sha256,
+            prepare_entry_file,
             take_initial_intent,
             context_menu_status,
             set_context_menu

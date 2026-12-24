@@ -4,6 +4,22 @@ All notable changes to BoltArc are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] — 2026-12-24
+
+### Added
+- **File associations**: double-clicking `.zip`, `.tar`, `.tgz`,
+  `.tar.gz` or `.tar.zst` opens the archive in BoltArc's Browse view
+  (per-user; a Windows "default app" choice you made yourself still wins).
+- **Extract Here** and **Extract to new folder** right-click entries on
+  archives — one click, progress in the app, done toast.
+- **Folder-like Browse**: breadcrumb navigation into subfolders,
+  checkbox multi-select with "Extract selected", and **drag files out**
+  of the archive straight into Explorer.
+- **Preview without extracting**: images, text/code and PDF in a side
+  panel, plus per-file SHA-256.
+- **Dark theme** and **বাংলা (Bengali) UI** toggles (title bar / About),
+  both remembered between launches.
+
 ## [0.1.1] — 2026-12-24
 
 ### Added
@@ -40,3 +56,5 @@ First public release. 🎉
 [0.1.0]: https://github.com/engsiam/boltarc/releases/tag/v0.1.0
 
 [0.1.1]: https://github.com/engsiam/boltarc/releases/tag/v0.1.1
+
+[0.2.0]: https://github.com/engsiam/boltarc/releases/tag/v0.2.0

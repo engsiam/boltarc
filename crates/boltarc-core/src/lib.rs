@@ -63,9 +63,10 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
+    #[default]
     Zip,
     TarZst,
     TarGz,
@@ -126,10 +127,11 @@ pub fn detect_format(path: &Path) -> Result<Format> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Fast,
+    #[default]
     Balanced,
     Max,
 }
@@ -158,7 +160,7 @@ impl Level {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CompressOptions {
     pub format: Format,
     pub level: Level,
@@ -169,6 +171,9 @@ pub struct CompressOptions {
 pub struct ExtractOptions {
     pub overwrite: bool,
     pub max_total_bytes: u64,
+    /// When set, extract only these entries (a folder name extracts
+    /// everything under it). `None` extracts the whole archive.
+    pub only: Option<Vec<String>>,
 }
 
 impl Default for ExtractOptions {
@@ -176,6 +181,7 @@ impl Default for ExtractOptions {
         Self {
             overwrite: false,
             max_total_bytes: DEFAULT_MAX_EXTRACT_BYTES,
+            only: None,
         }
     }
 }
@@ -750,6 +756,19 @@ pub fn list(path: &Path) -> Result<ArchiveInfo> {
     })
 }
 
+fn entry_selected(name: &str, only: &Option<Vec<String>>) -> bool {
+    match only {
+        None => true,
+        Some(list) => {
+            let clean = name.trim_end_matches('/');
+            list.iter().any(|sel| {
+                let sel = sel.trim_end_matches('/');
+                clean == sel || clean.starts_with(&format!("{sel}/"))
+            })
+        }
+    }
+}
+
 /// Extract an archive into `dest_dir`. Everything is validated first
 /// (traversal, overwrite, total-size cap) before any file is written.
 pub fn extract(
@@ -768,7 +787,9 @@ pub fn extract(
     let mut total: u64 = 0;
     for entry in &info.entries {
         let _ = safe_relative_path(&entry.name)?;
-        total = total.saturating_add(entry.size);
+        if entry_selected(&entry.name, &options.only) {
+            total = total.saturating_add(entry.size);
+        }
     }
     if total > options.max_total_bytes {
         return Err(Error::ExtractTooLarge {
@@ -778,7 +799,7 @@ pub fn extract(
     }
     if !options.overwrite {
         for entry in &info.entries {
-            if entry.is_dir {
+            if entry.is_dir || !entry_selected(&entry.name, &options.only) {
                 continue;
             }
             let dest = dest_dir.join(safe_relative_path(&entry.name)?);
@@ -789,7 +810,11 @@ pub fn extract(
     }
 
     std::fs::create_dir_all(dest_dir)?;
-    let file_count = info.entries.iter().filter(|e| !e.is_dir).count() as u64;
+    let file_count = info
+        .entries
+        .iter()
+        .filter(|e| !e.is_dir && entry_selected(&e.name, &options.only))
+        .count() as u64;
     let reporter = Reporter::new(total, file_count, progress);
     let mut skipped_links = 0u64;
     let mut extracted_files = 0u64;
@@ -804,6 +829,9 @@ pub fn extract(
                     return Err(Error::Cancelled);
                 }
                 let mut entry = archive.by_index(i)?;
+                if !entry_selected(entry.name(), &options.only) {
+                    continue;
+                }
                 let rel = safe_relative_path(entry.name())?;
                 let dest = dest_dir.join(&rel);
                 if entry.is_dir() {
@@ -841,6 +869,9 @@ pub fn extract(
                 }
                 let mut entry = entry?;
                 let name = entry.path()?.to_string_lossy().replace('\\', "/");
+                if !entry_selected(&name, &options.only) {
+                    continue;
+                }
                 let entry_type = entry.header().entry_type();
                 if entry_type.is_symlink() || entry_type.is_hard_link() {
                     // Never create links from an archive: classic escape hatch.
@@ -975,6 +1006,100 @@ pub fn test(path: &Path) -> Result<TestReport> {
             error: Some(message),
         },
     })
+}
+
+/// Read one entry's bytes (for previews), capped at `max_bytes`.
+/// Returns the bytes and whether they were truncated.
+pub fn read_entry(path: &Path, entry_name: &str, max_bytes: u64) -> Result<(Vec<u8>, bool)> {
+    let format = detect_format(path)?;
+    let mut out = Vec::new();
+    let mut truncated = false;
+    let mut take = |reader: &mut dyn Read, out: &mut Vec<u8>| -> Result<bool> {
+        let mut limited = reader.take(max_bytes + 1);
+        limited.read_to_end(out)?;
+        if out.len() as u64 > max_bytes {
+            out.truncate(max_bytes as usize);
+            return Ok(true);
+        }
+        Ok(false)
+    };
+    match format {
+        Format::Zip => {
+            let file = File::open(path)?;
+            let mut archive = zip::ZipArchive::new(file)?;
+            let mut entry = archive
+                .by_name(entry_name)
+                .map_err(|_| Error::UnsupportedFormat(format!("entry not found: {entry_name}")))?;
+            truncated = take(&mut entry, &mut out)?;
+        }
+        _ => {
+            let reader = open_tar_reader(path, format)?;
+            let mut archive = tar::Archive::new(reader);
+            let mut found = false;
+            for entry in archive.entries()? {
+                let mut entry = entry?;
+                let name = entry.path()?.to_string_lossy().replace('\\', "/");
+                if name == entry_name {
+                    truncated = take(&mut entry, &mut out)?;
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Err(Error::UnsupportedFormat(format!(
+                    "entry not found: {entry_name}"
+                )));
+            }
+        }
+    }
+    Ok((out, truncated))
+}
+
+/// SHA-256 of one entry inside an archive, hex-encoded (streamed).
+pub fn sha256_entry(path: &Path, entry_name: &str) -> Result<String> {
+    let format = detect_format(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; COPY_BUFFER];
+    let mut hash_reader = |reader: &mut dyn Read, hasher: &mut Sha256| -> Result<()> {
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        Ok(())
+    };
+    match format {
+        Format::Zip => {
+            let file = File::open(path)?;
+            let mut archive = zip::ZipArchive::new(file)?;
+            let mut entry = archive
+                .by_name(entry_name)
+                .map_err(|_| Error::UnsupportedFormat(format!("entry not found: {entry_name}")))?;
+            hash_reader(&mut entry, &mut hasher)?;
+        }
+        _ => {
+            let reader = open_tar_reader(path, format)?;
+            let mut archive = tar::Archive::new(reader);
+            let mut found = false;
+            for entry in archive.entries()? {
+                let mut entry = entry?;
+                let name = entry.path()?.to_string_lossy().replace('\\', "/");
+                if name == entry_name {
+                    hash_reader(&mut entry, &mut hasher)?;
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Err(Error::UnsupportedFormat(format!(
+                    "entry not found: {entry_name}"
+                )));
+            }
+        }
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 /// SHA-256 of a file, hex-encoded. Streamed, so huge archives are fine.

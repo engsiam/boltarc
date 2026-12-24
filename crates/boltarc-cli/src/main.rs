@@ -178,6 +178,7 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
                     format,
                     level: level.into(),
                     overwrite,
+                    ..Default::default()
                 },
                 Some(&printer),
                 &CancelToken::new(),
@@ -209,6 +210,7 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
                     max_total_bytes: max_size_mb
                         .map(|mb| mb * 1024 * 1024)
                         .unwrap_or(DEFAULT_MAX_EXTRACT_BYTES),
+                    ..Default::default()
                 },
                 Some(&printer),
                 &CancelToken::new(),
@@ -316,6 +318,7 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
                         format,
                         level,
                         overwrite: true,
+                        ..Default::default()
                     },
                     None,
                     &CancelToken::new(),

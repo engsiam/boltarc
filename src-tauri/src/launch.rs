@@ -9,7 +9,7 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LaunchIntent {
-    /// "compress" | "extract" | "browse"
+    /// "compress" | "extract" | "browse" | "extract-here" | "extract-to-folder"
     pub action: String,
     pub paths: Vec<String>,
 }
@@ -38,6 +38,8 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Option<LaunchInten
             "--compress" => action = Some("compress"),
             "--extract" => action = Some("extract"),
             "--browse" | "--open" => action = Some("browse"),
+            "--extract-here" => action = Some("extract-here"),
+            "--extract-to-folder" => action = Some("extract-to-folder"),
             _ if flag.starts_with('-') => continue, // unknown flag: ignore
             _ => {
                 paths.push(arg);
@@ -56,7 +58,9 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Option<LaunchInten
     }
     let action = action.unwrap_or_else(|| {
         if paths.len() == 1 && is_archive_path(&paths[0]) {
-            "extract"
+            // Double-clicking an archive (file association) opens Browse,
+            // like WinRAR — look first, extract when ready.
+            "browse"
         } else {
             "compress"
         }
@@ -108,10 +112,22 @@ mod tests {
     }
 
     #[test]
-    fn bare_archive_opens_extract() {
+    fn bare_archive_opens_browse() {
         for p in [r"D:\x.ZIP", r"D:\x.tar.gz", r"D:\x.tgz", r"D:\x.tar.zst"] {
-            assert_eq!(parse(&[p]).unwrap().action, "extract", "{p}");
+            assert_eq!(parse(&[p]).unwrap().action, "browse", "{p}");
         }
+    }
+
+    #[test]
+    fn extract_here_and_to_folder() {
+        assert_eq!(
+            parse(&["--extract-here", r"D:\x.zip"]).unwrap().action,
+            "extract-here"
+        );
+        assert_eq!(
+            parse(&["--extract-to-folder", r"D:\x.zip"]).unwrap().action,
+            "extract-to-folder"
+        );
     }
 
     #[test]

@@ -15,6 +15,7 @@ fn opts(format: Format) -> CompressOptions {
         format,
         level: Level::Balanced,
         overwrite: false,
+        ..Default::default()
     }
 }
 
@@ -377,6 +378,7 @@ fn zip_bomb_size_cap() {
     let capped = ExtractOptions {
         overwrite: false,
         max_total_bytes: 1024 * 1024,
+        ..Default::default()
     };
     let dest = dir.path().join("out");
     let result = extract(&archive, &dest, &capped, None, &CancelToken::new());
@@ -540,4 +542,89 @@ fn tar_symlink_entries_skipped() {
     assert_eq!(report.skipped_links, 1);
     assert!(!dest.join("evil-link").exists());
     assert_eq!(fs::read_to_string(dest.join("real.txt")).unwrap(), "hello");
+}
+
+#[test]
+fn read_entry_and_sha256_entry() {
+    for (format, ext) in [(Format::Zip, "zip"), (Format::TarZst, "tar.zst")] {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("docs");
+        write_file(&src.join("note.txt"), b"preview me please");
+        write_file(&src.join("big.bin"), &[9u8; 100_000]);
+        let archive = dir.path().join(format!("a.{ext}"));
+        compress(
+            &[src.clone()],
+            &archive,
+            &opts(format),
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+
+        let (bytes, truncated) = read_entry(&archive, "docs/note.txt", 1024).unwrap();
+        assert_eq!(bytes, b"preview me please");
+        assert!(!truncated);
+
+        let (bytes, truncated) = read_entry(&archive, "docs/big.bin", 1000).unwrap();
+        assert_eq!(bytes.len(), 1000);
+        assert!(truncated);
+
+        assert!(read_entry(&archive, "docs/missing.txt", 10).is_err());
+
+        let entry_hash = sha256_entry(&archive, "docs/note.txt").unwrap();
+        let file_hash = sha256_file(&src.join("note.txt")).unwrap();
+        assert_eq!(entry_hash, file_hash);
+    }
+}
+
+#[test]
+fn extract_only_selected_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("proj");
+    write_file(&src.join("a.txt"), b"a");
+    write_file(&src.join("sub/b.txt"), b"b");
+    write_file(&src.join("sub/c.txt"), b"c");
+    let archive = dir.path().join("a.zip");
+    compress(
+        &[src],
+        &archive,
+        &opts(Format::Zip),
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+
+    // Single file.
+    let dest = dir.path().join("one");
+    let report = extract(
+        &archive,
+        &dest,
+        &ExtractOptions {
+            only: Some(vec!["proj/a.txt".to_string()]),
+            ..Default::default()
+        },
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(report.files, 1);
+    assert!(dest.join("proj/a.txt").exists());
+    assert!(!dest.join("proj/sub/b.txt").exists());
+
+    // Whole folder by prefix.
+    let dest = dir.path().join("folder");
+    let report = extract(
+        &archive,
+        &dest,
+        &ExtractOptions {
+            only: Some(vec!["proj/sub".to_string()]),
+            ..Default::default()
+        },
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+    assert_eq!(report.files, 2);
+    assert!(dest.join("proj/sub/b.txt").exists());
+    assert!(!dest.join("proj/a.txt").exists());
 }
