@@ -23,10 +23,12 @@ jobs:
             os: macos-latest
             args: --target aarch64-apple-darwin --bundles dmg,app
             cli: boltarc-cli-macos-arm64.tar.gz
+            clitarget: aarch64-apple-darwin
           - name: macOS (Intel)
-            os: macos-13
+            os: macos-latest
             args: --target x86_64-apple-darwin --bundles dmg,app
             cli: boltarc-cli-macos-x64.tar.gz
+            clitarget: x86_64-apple-darwin
           - name: Linux
             os: ubuntu-22.04
             args: --bundles appimage,deb
@@ -40,6 +42,9 @@ jobs:
           cache: npm
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+      - name: Add macOS Rust targets
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
@@ -89,7 +94,14 @@ jobs:
           includeUpdaterJson: true
           args: ${{ matrix.args }}
       - name: Build CLI
-        run: cargo build --release -p boltarc-cli
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.clitarget }}" ]; then
+            cargo build --release -p boltarc-cli --target ${{ matrix.clitarget }}
+            cp target/${{ matrix.clitarget }}/release/boltarc target/release/boltarc
+          else
+            cargo build --release -p boltarc-cli
+          fi
       - name: Package and upload CLI (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
