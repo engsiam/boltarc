@@ -13,6 +13,12 @@ use crate::{
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+// unrar_sys (C++ unrar) calls registry/token/crypto APIs on Windows;
+// advapi32 is not linked by default in a plain Rust binary.
+#[cfg(target_os = "windows")]
+#[link(name = "advapi32")]
+extern "system" {}
+
 fn sevenz_password(password: Option<&str>) -> sevenz_rust2::Password {
     match password {
         Some(pw) if !pw.is_empty() => sevenz_rust2::Password::from(pw),
