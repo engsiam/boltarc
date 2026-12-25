@@ -673,9 +673,11 @@ fn set_instant_state(app: &AppHandle, phase: &str, title: &str, detail: &str) {
 
 fn set_instant_output(app: &AppHandle, output_path: &str) {
     let app_state = app.state::<AppState>();
-    if let Some(state) = app_state.instant_state.lock().unwrap().as_mut() {
+    let mut guard = app_state.instant_state.lock().unwrap();
+    if let Some(state) = guard.as_mut() {
         state.output_path = output_path.to_string();
         let state = state.clone();
+        drop(guard);
         let _ = app.emit("boltarc://instant", state);
     }
 }
