@@ -4,6 +4,37 @@ All notable changes to BoltArc are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] — 2026-12-25
+
+### Added
+- **Pause / Resume** for compress and extract jobs — in the instant
+  progress window and the main UI. Pausing truly stops CPU/IO,
+  cancel works while paused, and speed/ETA/elapsed exclude paused
+  time (rolling speed, no post-resume crater).
+- **Redesigned progress window** (560×368): big %, animated bar,
+  current file + output path, size/speed/elapsed/ETA stat cards,
+  Pause/Resume, Minimize (job continues), cancel confirmation for
+  big jobs, queued-job count. Draggable anywhere, remembers its
+  position. Slow jobs end in a Done state (final size, % smaller,
+  Open folder, auto-close countdown with Keep open); errors offer
+  Retry. Dark/light + Bengali throughout.
+- **7z creation** (LZMA2) in app + CLI (`--format 7z`, `.7z`
+  extension inferred). RAR creation remains refused (proprietary).
+- **True Max level**: TAR.ZST now zstd level 19 with long-distance
+  matching + 128 MiB window; 7Z Max is LZMA2 preset 9 with a 64 MiB
+  dictionary; ZIP Max is deflate 9. Smallest size, much slower, more
+  RAM — Balanced stays the instant right-click default.
+
+### Fixed
+- **Progress window stuck at 100%** after instant compress: a stale
+  window-show timer could resurrect the closed window. Generation
+  guard + Done state + 30 s failsafe close; completion always shows
+  Done then auto-closes (fast jobs still toast-only, no window).
+- **Performance**: disk images (ISO/IMG/DMG/VHD/VMDK…) are now stored
+  instead of deflated in ZIP (the 4.9 GB ISO case), 1 MiB IO buffers,
+  TAR extract no longer lists (decompresses) the archive twice,
+  zstd worker cap, throttled progress sampling.
+
 ## [0.6.0] — 2026-12-25
 
 ### Added

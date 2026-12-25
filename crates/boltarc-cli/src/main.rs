@@ -51,6 +51,8 @@ enum FormatArg {
     TarZst,
     TarGz,
     Tar,
+    #[value(name = "7z")]
+    SevenZip,
 }
 
 impl From<FormatArg> for Format {
@@ -60,6 +62,7 @@ impl From<FormatArg> for Format {
             FormatArg::TarZst => Format::TarZst,
             FormatArg::TarGz => Format::TarGz,
             FormatArg::Tar => Format::Tar,
+            FormatArg::SevenZip => Format::SevenZip,
         }
     }
 }
@@ -357,6 +360,8 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
                 (Format::TarZst, Level::Balanced, "TAR.ZST / Balanced"),
                 (Format::TarZst, Level::Max, "TAR.ZST / Max"),
                 (Format::TarGz, Level::Balanced, "TAR.GZ / Balanced"),
+                (Format::SevenZip, Level::Balanced, "7Z / Balanced"),
+                (Format::SevenZip, Level::Max, "7Z / Max"),
             ] {
                 let out = tmp.join(format!("bench.{}", format.extension()));
                 let report = compress(

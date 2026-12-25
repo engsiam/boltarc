@@ -7,8 +7,8 @@
 //! from the listing, and links are never created.
 
 use crate::{
-    entry_selected, safe_relative_path, ArchiveEntry, CancelToken, Error, ExtractOptions, Reporter,
-    Result,
+    entry_selected, safe_relative_path, ArchiveEntry, CancelToken, CompressOptions, CountingReader,
+    Error, ExtractOptions, Item, Level, Reporter, Result,
 };
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -82,7 +82,7 @@ pub(crate) fn extract_7z(
     let mut failure: Option<Error> = None;
     let mut buf = vec![0u8; crate::COPY_BUFFER];
     let result = reader.for_each_entries(|entry, entry_reader| {
-        if cancel.is_cancelled() {
+        if reporter.checkpoint().is_err() {
             failure = Some(Error::Cancelled);
             return Ok(false);
         }
@@ -114,9 +114,9 @@ pub(crate) fn extract_7z(
             let mut out =
                 io::BufWriter::with_capacity(crate::COPY_BUFFER, std::fs::File::create(&dest)?);
             loop {
-                if cancel.is_cancelled() {
-                    return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
-                }
+                reporter
+                    .checkpoint()
+                    .map_err(|_| io::Error::new(io::ErrorKind::Interrupted, "cancelled"))?;
                 let n = entry_reader.read(&mut buf)?;
                 if n == 0 {
                     break;
@@ -251,7 +251,6 @@ pub(crate) fn extract_rar(
     dest_dir: &Path,
     options: &ExtractOptions,
     reporter: &Reporter,
-    cancel: &CancelToken,
 ) -> Result<u64> {
     let password = options.password.as_deref();
     let mut archive = rar_archive(path, password)
@@ -259,9 +258,7 @@ pub(crate) fn extract_rar(
         .map_err(|e| map_rar(e, password))?;
     let mut extracted = 0u64;
     loop {
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
+        reporter.checkpoint()?;
         let Some(header) = archive.read_header().map_err(|e| map_rar(e, password))? else {
             break;
         };
@@ -342,4 +339,61 @@ pub(crate) fn extract_entry_rar_to_temp(
     Err(Error::UnsupportedFormat(format!(
         "entry not found: {entry_name}"
     )))
+}
+
+/// Create a 7z archive (LZMA2). Level mapping: Fast preset 1,
+/// Balanced preset 6, Max preset 9 with a 64 MiB dictionary and
+/// longest match search — smallest size, much slower, more RAM.
+/// Pause/cancel ride the CountingReader checkpoints; entries are
+/// non-solid (one block per file) so progress stays exact.
+pub(crate) fn compress_7z(
+    items: &[Item],
+    output: &Path,
+    options: &CompressOptions,
+    reporter: &Reporter,
+) -> Result<()> {
+    let file = std::fs::File::create(output)?;
+    let buffered = io::BufWriter::with_capacity(crate::COPY_BUFFER, file);
+    let mut writer =
+        sevenz_rust2::ArchiveWriter::new(buffered).map_err(|e| Error::SevenZip(e.to_string()))?;
+    let mut lzma2 =
+        sevenz_rust2::encoder_options::Lzma2Options::from_level(options.level.lzma2_preset());
+    if options.level == Level::Max {
+        lzma2.set_dictionary_size(64 * 1024 * 1024);
+        lzma2.set_nice_len(273);
+    }
+    writer.set_content_methods(vec![lzma2.into()]);
+    for item in items {
+        reporter.checkpoint()?;
+        if item.is_dir {
+            let entry = sevenz_rust2::ArchiveEntry::new_directory(&item.arc_name);
+            writer
+                .push_archive_entry(entry, None::<io::Empty>)
+                .map_err(|e| Error::SevenZip(e.to_string()))?;
+            continue;
+        }
+        reporter.set_file(&item.arc_name);
+        let src = std::fs::File::open(&item.source)?;
+        let reader = CountingReader {
+            inner: io::BufReader::with_capacity(crate::COPY_BUFFER, src),
+            reporter,
+        };
+        let mut entry = sevenz_rust2::ArchiveEntry::new_file(&item.arc_name);
+        entry.size = item.size;
+        writer
+            .push_archive_entry(entry, Some(reader))
+            .map_err(|e| {
+                if reporter.checkpoint().is_err() {
+                    Error::Cancelled
+                } else {
+                    Error::SevenZip(e.to_string())
+                }
+            })?;
+        reporter.file_done();
+    }
+    writer
+        .finish()
+        .map_err(|e| Error::SevenZip(e.to_string()))?
+        .flush()?;
+    Ok(())
 }

@@ -78,7 +78,7 @@
   },
   "identifier": "com.infinisoftech.boltarc",
   "productName": "BoltArc",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZDMkI5RUM1Q0Q4MjgzMUIKUldRYmc0TE54WjRyL0gxQnZOTS9QbFpkM3N6MTQ3STJTTktNVGQ1TzZRVFhjMHpuSlhEWm54MGMK",

@@ -27,3 +27,4 @@ src-tauri/shell-payload/*.dll
 src-tauri/shell-payload/*.msix
 src-tauri/shell-payload/*.cer
 *.pfx
+bench/

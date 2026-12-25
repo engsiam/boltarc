@@ -10,10 +10,10 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { t, type Lang, type StringKey } from "./i18n";
 
 const isTauri = "__TAURI_INTERNALS__" in window;
-const VERSION = "0.6.0";
+const VERSION = "0.6.1";
 
 type View = "compress" | "extract" | "browse" | "search" | "history" | "about";
-type Format = "zip" | "tar.zst" | "tar.gz";
+type Format = "zip" | "tar.zst" | "tar.gz" | "7z";
 type Level = "fast" | "balanced" | "max";
 type Theme = "light" | "dark";
 
@@ -32,6 +32,8 @@ interface Progress {
   files_total: number;
   speed_bps: number;
   eta_secs: number | null;
+  paused: boolean;
+  elapsed_secs: number;
 }
 interface OpReport {
   output_path: string;
@@ -729,6 +731,10 @@ export default function App() {
   async function cancel() {
     if (isTauri) await invoke("cancel_current").catch(() => {});
   }
+  async function togglePause() {
+    if (isTauri)
+      await invoke("set_paused", { paused: !progress?.paused }).catch(() => {});
+  }
 
   async function openPreview(entry: ArchiveEntry) {
     setPreviewEntry(entry);
@@ -1002,10 +1008,11 @@ export default function App() {
                     <div className="card progress-card">
                       <div className="progress-top">
                         <span className="mono">{pct.toFixed(1)}%</span>
-                        <span className="progress-file">{progress.current_file}</span>
+                        <span className="progress-file">{progress.paused ? tr("paused") : progress.current_file}</span>
+                        <button className="link-btn" onClick={togglePause}>{progress.paused ? tr("resume") : tr("pause")}</button>
                         <button className="link-btn danger" onClick={cancel}>{tr("cancel")}</button>
                       </div>
-                      <div className="progress-track"><div className="progress-bar" style={{ width: `${pct}%` }} /></div>
+                      <div className="progress-track"><div className={`progress-bar ${progress.paused ? "paused" : ""}`} style={{ width: `${pct}%` }} /></div>
                       <div className="progress-meta mono">
                         {human(progress.bytes_done)} / {human(progress.bytes_total)} · {human(progress.speed_bps)}/s
                         {progress.eta_secs != null && ` · ~${Math.ceil(progress.eta_secs)}s ${tr("left")}`}
@@ -1041,6 +1048,7 @@ export default function App() {
                     ["tar.zst", "TAR.ZST", tr("fmtZstDesc"), tr("recommended")],
                     ["zip", "ZIP", tr("fmtZipDesc"), ""],
                     ["tar.gz", "TAR.GZ", tr("fmtGzDesc"), ""],
+                    ["7z", "7Z", tr("fmt7zDesc"), ""],
                   ] as [Format, string, string, string][]).map(([f, label, desc, badge]) => (
                     <button key={f} className={`format-option ${format === f ? "selected" : ""}`} onClick={() => setFormat(f)}>
                       <span className="format-top"><strong>{label}</strong>{badge && <span className="badge">{badge}</span>}</span>
@@ -1056,6 +1064,7 @@ export default function App() {
                       </button>
                     ))}
                   </div>
+                  {level === "max" && <p className="options-note">{tr("maxNote")}</p>}
 
                   <div className="options-label">{tr("saveAs")}</div>
                   <div className="output-row">
@@ -1153,13 +1162,14 @@ export default function App() {
                 {busy && progress && (
                   <>
                     <div className="progress-track"><div className="progress-bar" style={{ width: `${pct}%` }} /></div>
-                    <div className="progress-meta mono">{pct.toFixed(1)}% · {human(progress.speed_bps)}/s · {progress.current_file}</div>
+                    <div className="progress-meta mono">{pct.toFixed(1)}% · {human(progress.speed_bps)}/s · {progress.paused ? tr("paused") : progress.current_file}</div>
                   </>
                 )}
                 <div className="form-actions">
                   <button className="btn btn-amber" disabled={busy || !archivePath || !destDir} onClick={doExtract}>
                     {busy ? tr("extracting") : tr("extract")}
                   </button>
+                  {busy && <button className="btn btn-outline" onClick={togglePause}>{progress?.paused ? tr("resume") : tr("pause")}</button>}
                   {busy && <button className="btn btn-outline" onClick={cancel}>{tr("cancel")}</button>}
                 </div>
                 {extractResult && (

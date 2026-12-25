@@ -1,6 +1,6 @@
 [package]
 name = "boltarc"
-version = "0.6.0"
+version = "0.6.1"
 description = "BoltArc — a fast, free, open-source archive manager for Windows, macOS and Linux"
 authors = ["Md. Shohrab Hossain / INFINISOFT TECHNOLOGY"]
 edition = "2021"

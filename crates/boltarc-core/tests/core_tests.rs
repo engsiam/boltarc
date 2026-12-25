@@ -893,24 +893,22 @@ fn analyze_selection_media_and_duplicates() {
 }
 
 #[test]
-fn creating_7z_or_rar_is_refused() {
+fn creating_rar_is_refused_7z_works() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("x.txt");
     write_file(&src, b"x");
-    for format in [Format::SevenZip, Format::Rar] {
-        let err = compress(
-            std::slice::from_ref(&src),
-            &dir.path().join("out.bin"),
-            &CompressOptions {
-                format,
-                ..Default::default()
-            },
-            None,
-            &CancelToken::new(),
-        )
-        .unwrap_err();
-        assert!(matches!(err, Error::CreateNotSupported(_)), "{err}");
-    }
+    let err = compress(
+        std::slice::from_ref(&src),
+        &dir.path().join("out.bin"),
+        &CompressOptions {
+            format: Format::Rar,
+            ..Default::default()
+        },
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::CreateNotSupported(_)), "{err}");
 }
 
 #[test]
@@ -1019,4 +1017,197 @@ fn extract_skip_existing_keeps_existing_files() {
         b"my existing version"
     );
     assert_eq!(fs::read(dest.join("proj/b.txt")).unwrap(), b"brand new");
+}
+
+#[test]
+fn pause_resume_compress_excludes_paused_time() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("big.mp4"); // stored media: pure copy loop
+    write_file(&src, &vec![7u8; 48 * 1024 * 1024]);
+    let archive = dir.path().join("big.zip");
+    let token = CancelToken::new();
+    let paused_once = Arc::new(AtomicBool::new(false));
+    let saw_paused = Arc::new(AtomicBool::new(false));
+    let (t2, p2, s2) = (token.clone(), paused_once.clone(), saw_paused.clone());
+    let cb = move |p: &Progress| {
+        if p.paused {
+            s2.store(true, Ordering::SeqCst);
+            assert_eq!(p.speed_bps, 0.0);
+            assert!(p.eta_secs.is_none());
+        }
+        if p.bytes_done > 4 * 1024 * 1024 && !p2.swap(true, Ordering::SeqCst) {
+            t2.pause();
+            let t3 = t2.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                t3.resume();
+            });
+        }
+    };
+    let started = std::time::Instant::now();
+    let report = compress(
+        std::slice::from_ref(&src),
+        &archive,
+        &opts(Format::Zip),
+        Some(&cb),
+        &token,
+    )
+    .unwrap();
+    assert!(started.elapsed() >= std::time::Duration::from_millis(550));
+    assert!(
+        saw_paused.load(Ordering::SeqCst),
+        "UI must see paused state"
+    );
+    assert_eq!(report.bytes_in, 48 * 1024 * 1024);
+    assert!(test(&archive).unwrap().ok);
+    // Paused wall time was tracked and is roughly the sleep length.
+    let paused = token.paused_duration();
+    assert!(
+        paused >= std::time::Duration::from_millis(500),
+        "{paused:?}"
+    );
+}
+
+#[test]
+fn cancel_while_paused_stops_and_cleans_up() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("big.mp4");
+    write_file(&src, &vec![9u8; 48 * 1024 * 1024]);
+    let archive = dir.path().join("big.zip");
+    let token = CancelToken::new();
+    let paused_once = Arc::new(AtomicBool::new(false));
+    let (t2, p2) = (token.clone(), paused_once.clone());
+    let cb = move |p: &Progress| {
+        if p.bytes_done > 4 * 1024 * 1024 && !p2.swap(true, Ordering::SeqCst) {
+            t2.pause();
+            let t3 = t2.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                t3.cancel(); // cancel while paused must wake the worker
+            });
+        }
+    };
+    let started = std::time::Instant::now();
+    let result = compress(
+        std::slice::from_ref(&src),
+        &archive,
+        &opts(Format::Zip),
+        Some(&cb),
+        &token,
+    );
+    assert!(matches!(result, Err(Error::Cancelled)));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert!(!archive.exists(), "partial output removed");
+}
+
+#[test]
+fn pause_resume_extract_tar_zst() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("data.bin");
+    // Incompressible-ish pattern so zstd does real work.
+    let mut data = Vec::with_capacity(24 * 1024 * 1024);
+    let mut x: u32 = 0x1234_5678;
+    for _ in 0..(24 * 1024 * 1024 / 4) {
+        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        data.extend_from_slice(&x.to_le_bytes());
+    }
+    write_file(&src, &data);
+    let archive = dir.path().join("data.tar.zst");
+    compress(
+        std::slice::from_ref(&src),
+        &archive,
+        &opts(Format::TarZst),
+        None,
+        &CancelToken::new(),
+    )
+    .unwrap();
+    let token = CancelToken::new();
+    let paused_once = Arc::new(AtomicBool::new(false));
+    let (t2, p2) = (token.clone(), paused_once.clone());
+    let cb = move |p: &Progress| {
+        if p.bytes_done > 2 * 1024 * 1024 && !p2.swap(true, Ordering::SeqCst) {
+            t2.pause();
+            let t3 = t2.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                t3.resume();
+            });
+        }
+    };
+    let dest = dir.path().join("out");
+    let started = std::time::Instant::now();
+    let report = extract(
+        &archive,
+        &dest,
+        &ExtractOptions::default(),
+        Some(&cb),
+        &token,
+    )
+    .unwrap();
+    assert!(started.elapsed() >= std::time::Duration::from_millis(350));
+    assert_eq!(report.bytes_out, 24 * 1024 * 1024);
+    assert_eq!(fs::read(dest.join("data.bin")).unwrap(), data);
+}
+
+#[test]
+fn create_7z_roundtrip_all_levels() {
+    for level in [Level::Fast, Level::Balanced, Level::Max] {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("proj");
+        write_file(&src.join("a.txt"), b"hello 7z ".repeat(500).as_slice());
+        write_file(&src.join("sub/b.txt"), b"nested ".repeat(500).as_slice());
+        let archive = dir.path().join("x.7z");
+        let report = compress(
+            std::slice::from_ref(&src),
+            &archive,
+            &CompressOptions {
+                format: Format::SevenZip,
+                level,
+                ..Default::default()
+            },
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(report.bytes_out > 0);
+        assert!(test(&archive).unwrap().ok);
+        let dest = dir.path().join("out");
+        extract(
+            &archive,
+            &dest,
+            &ExtractOptions::default(),
+            None,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(dest.join("proj/a.txt")).unwrap(),
+            b"hello 7z ".repeat(500)
+        );
+        assert_eq!(
+            fs::read(dest.join("proj/sub/b.txt")).unwrap(),
+            b"nested ".repeat(500)
+        );
+    }
+}
+
+#[test]
+fn rar_creation_still_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("a.txt");
+    write_file(&src, b"hi");
+    let result = compress(
+        std::slice::from_ref(&src),
+        &dir.path().join("x.rar"),
+        &opts(Format::Rar),
+        None,
+        &CancelToken::new(),
+    );
+    assert!(matches!(result, Err(Error::CreateNotSupported(_))));
 }

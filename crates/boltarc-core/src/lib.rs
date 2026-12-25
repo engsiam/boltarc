@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-const COPY_BUFFER: usize = 256 * 1024;
+const COPY_BUFFER: usize = 1024 * 1024;
 /// Default zip-bomb guard: refuse to extract more than 100 GiB total.
 pub const DEFAULT_MAX_EXTRACT_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 /// Warn when uncompressed size is more than this multiple of archive size.
@@ -36,8 +36,14 @@ pub const RATIO_WARNING_THRESHOLD: f64 = 100.0;
 const STORE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "mp4", "mkv", "mov", "avi", "webm", "mp3",
     "aac", "flac", "ogg", "opus", "zip", "7z", "rar", "gz", "zst", "xz", "bz2", "docx", "xlsx",
-    "pptx", "epub", "jar", "apk", "woff", "woff2",
+    "pptx", "epub", "jar", "apk", "woff", "woff2", "msi", "exe", "dll", "deb", "rpm", "appimage",
+    "parquet",
 ];
+
+/// Disk images: often mostly already-compressed payload (a Windows
+/// ISO's WIM), sometimes full of zero regions. Blanket-storing wastes
+/// size, blanket-deflating wastes minutes — sample and decide.
+const SAMPLE_EXTENSIONS: &[&str] = &["iso", "img", "dmg", "vhd", "vhdx", "vmdk", "qcow2"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -174,7 +180,16 @@ impl Level {
         match self {
             Level::Fast => 1,
             Level::Balanced => 3,
-            Level::Max => 12,
+            Level::Max => 19,
+        }
+    }
+    pub(crate) fn lzma2_preset(&self) -> u32 {
+        match self {
+            Level::Fast => 1,
+            // Preset 6 crawls on incompressible data; 5 keeps nearly
+            // the same ratio at a fraction of the time.
+            Level::Balanced => 5,
+            Level::Max => 9,
         }
     }
     fn gzip_level(&self) -> u32 {
@@ -223,19 +238,72 @@ impl Default for ExtractOptions {
     }
 }
 
-/// Cooperative cancellation for long operations.
+/// Cooperative job control for long operations: cancel + pause/resume.
+///
+/// Pause is honoured at checkpoints inside every copy loop — the worker
+/// thread sleep-polls, so a paused job uses ~no CPU and does no I/O.
+/// Cancel works while paused. Paused wall-clock time is tracked so
+/// progress speed/ETA/elapsed can exclude it.
 #[derive(Debug, Clone, Default)]
-pub struct CancelToken(Arc<AtomicBool>);
+pub struct CancelToken {
+    cancelled: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    /// (accumulated paused duration, current pause start if paused)
+    pause_clock: Arc<Mutex<(std::time::Duration, Option<Instant>)>>,
+}
 
 impl CancelToken {
     pub fn new() -> Self {
         Self::default()
     }
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.cancelled.store(true, Ordering::SeqCst);
     }
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.cancelled.load(Ordering::SeqCst)
+    }
+    pub fn pause(&self) {
+        if !self.paused.swap(true, Ordering::SeqCst) {
+            let mut clock = self.pause_clock.lock().unwrap();
+            if clock.1.is_none() {
+                clock.1 = Some(Instant::now());
+            }
+        }
+    }
+    pub fn resume(&self) {
+        if self.paused.swap(false, Ordering::SeqCst) {
+            let mut clock = self.pause_clock.lock().unwrap();
+            if let Some(start) = clock.1.take() {
+                clock.0 += start.elapsed();
+            }
+        }
+    }
+    pub fn set_paused(&self, paused: bool) {
+        if paused {
+            self.pause();
+        } else {
+            self.resume();
+        }
+    }
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+    /// Total time spent paused so far (including an ongoing pause).
+    pub fn paused_duration(&self) -> std::time::Duration {
+        let clock = self.pause_clock.lock().unwrap();
+        clock.0 + clock.1.map(|t| t.elapsed()).unwrap_or_default()
+    }
+    /// Block while paused (sleep-poll: no CPU/IO burn). Returns
+    /// `Err(Cancelled)` if cancelled before or during the pause.
+    pub fn checkpoint(&self) -> Result<()> {
+        while self.is_paused() && !self.is_cancelled() {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        if self.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -248,6 +316,10 @@ pub struct Progress {
     pub files_total: u64,
     pub speed_bps: f64,
     pub eta_secs: Option<f64>,
+    /// True while the job is paused (speed reads 0, ETA frozen out).
+    pub paused: bool,
+    /// Active elapsed seconds, excluding paused time.
+    pub elapsed_secs: f64,
 }
 
 pub type ProgressFn<'a> = &'a (dyn Fn(&Progress) + Send + Sync);
@@ -260,15 +332,23 @@ struct ProgressState {
     files_total: u64,
     started: Instant,
     last_reported: u64,
+    /// (active elapsed secs, bytes_done) samples for rolling speed.
+    samples: std::collections::VecDeque<(f64, u64)>,
 }
 
-struct Reporter<'a> {
+pub(crate) struct Reporter<'a> {
     state: Mutex<ProgressState>,
     callback: Option<ProgressFn<'a>>,
+    control: CancelToken,
 }
 
 impl<'a> Reporter<'a> {
-    fn new(bytes_total: u64, files_total: u64, callback: Option<ProgressFn<'a>>) -> Self {
+    fn new(
+        bytes_total: u64,
+        files_total: u64,
+        callback: Option<ProgressFn<'a>>,
+        control: &CancelToken,
+    ) -> Self {
         Self {
             state: Mutex::new(ProgressState {
                 bytes_done: 0,
@@ -278,19 +358,53 @@ impl<'a> Reporter<'a> {
                 files_total,
                 started: Instant::now(),
                 last_reported: 0,
+                samples: std::collections::VecDeque::new(),
             }),
             callback,
+            control: control.clone(),
         }
+    }
+    /// Active elapsed (wall clock minus paused time).
+    fn active_elapsed(&self, st: &ProgressState) -> f64 {
+        (st.started.elapsed() - self.control.paused_duration().min(st.started.elapsed()))
+            .as_secs_f64()
+    }
+    /// Pause/cancel checkpoint that also tells the UI about the
+    /// paused state (one emit entering pause, one leaving it).
+    pub(crate) fn checkpoint(&self) -> Result<()> {
+        if self.control.is_paused() && !self.control.is_cancelled() {
+            self.emit(&self.state.lock().unwrap());
+            let result = self.control.checkpoint();
+            self.emit(&self.state.lock().unwrap());
+            return result;
+        }
+        self.control.checkpoint()
     }
     fn emit(&self, st: &ProgressState) {
         if let Some(cb) = self.callback {
-            let elapsed = st.started.elapsed().as_secs_f64();
-            let speed = if elapsed > 0.05 {
+            let elapsed = self.active_elapsed(st);
+            let paused = self.control.is_paused();
+            // Rolling speed over the last ~3 active seconds; falls
+            // back to the overall average early on. Paused time never
+            // enters the samples, so resume does not crater the speed.
+            let speed = if paused {
+                0.0
+            } else if let Some(&(t0, b0)) = st.samples.front() {
+                if elapsed - t0 > 0.25 && st.bytes_done > b0 {
+                    (st.bytes_done - b0) as f64 / (elapsed - t0)
+                } else if elapsed > 0.05 {
+                    st.bytes_done as f64 / elapsed
+                } else {
+                    0.0
+                }
+            } else if elapsed > 0.05 {
                 st.bytes_done as f64 / elapsed
             } else {
                 0.0
             };
-            let eta = if speed > 0.0 && st.bytes_total > st.bytes_done {
+            let eta = if paused {
+                None
+            } else if speed > 0.0 && st.bytes_total > st.bytes_done {
                 Some((st.bytes_total - st.bytes_done) as f64 / speed)
             } else {
                 None
@@ -303,6 +417,8 @@ impl<'a> Reporter<'a> {
                 files_total: st.files_total,
                 speed_bps: speed,
                 eta_secs: eta,
+                paused,
+                elapsed_secs: elapsed,
             });
         }
     }
@@ -314,6 +430,24 @@ impl<'a> Reporter<'a> {
     fn add_bytes(&self, n: u64) {
         let mut st = self.state.lock().unwrap();
         st.bytes_done += n;
+        let now = self.active_elapsed(&st);
+        let done = st.bytes_done;
+        if st
+            .samples
+            .back()
+            .map(|&(t, _)| now - t >= 0.05)
+            .unwrap_or(true)
+        {
+            st.samples.push_back((now, done));
+        }
+        while st.samples.len() > 2 {
+            match st.samples.front() {
+                Some(&(t, _)) if now - t > 3.0 => {
+                    st.samples.pop_front();
+                }
+                _ => break,
+            }
+        }
         // Report at most every ~1 MiB to keep UI bridges cheap.
         if st.bytes_done - st.last_reported >= 1024 * 1024 || st.bytes_done >= st.bytes_total {
             st.last_reported = st.bytes_done;
@@ -332,17 +466,16 @@ impl<'a> Reporter<'a> {
 }
 
 /// A `Read` wrapper that reports progress and honours cancellation.
-struct CountingReader<'a, R: Read> {
-    inner: R,
-    reporter: &'a Reporter<'a>,
-    cancel: &'a CancelToken,
+pub(crate) struct CountingReader<'a, R: Read> {
+    pub(crate) inner: R,
+    pub(crate) reporter: &'a Reporter<'a>,
 }
 
 impl<R: Read> Read for CountingReader<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.cancel.is_cancelled() {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
-        }
+        self.reporter
+            .checkpoint()
+            .map_err(|_| io::Error::new(io::ErrorKind::Interrupted, "cancelled"))?;
         let n = self.inner.read(buf)?;
         if n > 0 {
             self.reporter.add_bytes(n as u64);
@@ -392,11 +525,11 @@ pub struct TestReport {
     pub error: Option<String>,
 }
 
-struct Item {
-    source: PathBuf,
-    arc_name: String,
-    size: u64,
-    is_dir: bool,
+pub(crate) struct Item {
+    pub(crate) source: PathBuf,
+    pub(crate) arc_name: String,
+    pub(crate) size: u64,
+    pub(crate) is_dir: bool,
 }
 
 fn arc_join(parts: &[String]) -> String {
@@ -501,6 +634,56 @@ fn should_store(arc_name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// For disk images, sample four 256 KiB windows spread across the
+/// file and test-deflate them: store only when compression would
+/// save less than ~8% (typical for a Windows ISO), deflate when
+/// there are real gains (zero regions).
+fn sample_should_store(item: &Item) -> bool {
+    let ext = Path::new(&item.arc_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .unwrap_or_default();
+    if !SAMPLE_EXTENSIONS.contains(&ext.as_str()) || item.size < 4 * 1024 * 1024 {
+        return false;
+    }
+    use std::io::{Seek, SeekFrom};
+    let Ok(mut file) = File::open(&item.source) else {
+        return false;
+    };
+    let mut sample = Vec::with_capacity(1024 * 1024);
+    let mut buf = vec![0u8; 16 * 1024];
+    // Hash-spread windows: evenly spaced samples can alias with
+    // periodic zero regions in disk images and miss them entirely.
+    for i in 0..64u64 {
+        let pos = (i.wrapping_mul(2_654_435_761) % item.size)
+            .min(item.size.saturating_sub(buf.len() as u64));
+        if file.seek(SeekFrom::Start(pos)).is_err() {
+            return false;
+        }
+        let mut read = 0;
+        while read < buf.len() {
+            match file.read(&mut buf[read..]) {
+                Ok(0) => break,
+                Ok(n) => read += n,
+                Err(_) => return false,
+            }
+        }
+        sample.extend_from_slice(&buf[..read]);
+    }
+    if sample.is_empty() {
+        return false;
+    }
+    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+    if encoder.write_all(&sample).is_err() {
+        return false;
+    }
+    match encoder.finish() {
+        Ok(compressed) => compressed.len() as f64 > sample.len() as f64 * 0.92,
+        Err(_) => false,
+    }
+}
+
 /// Create an archive from files/folders. On cancellation or error the
 /// partial output file is removed.
 pub fn compress(
@@ -522,7 +705,7 @@ pub fn compress(
             std::fs::create_dir_all(parent)?;
         }
     }
-    if matches!(options.format, Format::SevenZip | Format::Rar) {
+    if options.format == Format::Rar {
         return Err(Error::CreateNotSupported(
             options.format.label().to_string(),
         ));
@@ -532,13 +715,14 @@ pub fn compress(
             "password protection is available for ZIP".to_string(),
         ));
     }
-    let reporter = Reporter::new(total_bytes, file_count, progress);
+    let reporter = Reporter::new(total_bytes, file_count, progress, cancel);
     let result = match options.format {
-        Format::Zip => compress_zip(&items, output, options, &reporter, cancel),
+        Format::Zip => compress_zip(&items, output, options, &reporter),
         Format::TarZst | Format::TarGz | Format::Tar => {
-            compress_tar(&items, output, options, &reporter, cancel)
+            compress_tar(&items, output, options, &reporter)
         }
-        Format::SevenZip | Format::Rar => unreachable!("guarded above"),
+        Format::SevenZip => extra::compress_7z(&items, output, options, &reporter),
+        Format::Rar => unreachable!("guarded above"),
     };
     if let Err(e) = result {
         let _ = std::fs::remove_file(output);
@@ -553,7 +737,7 @@ pub fn compress(
     let mut warnings = Vec::new();
     if let Some(part_bytes) = options.split_bytes.filter(|b| *b > 0) {
         if bytes_out > part_bytes {
-            let parts = split_file(output, part_bytes)?;
+            let parts = split_file_controlled(output, part_bytes, cancel)?;
             std::fs::remove_file(output)?;
             warnings.push(format!(
                 "Split into {} parts ({} each). Open the .001 part to extract.",
@@ -577,6 +761,15 @@ pub fn compress(
 
 /// Split a file into `name.001`, `name.002`, … parts. Returns part paths.
 pub fn split_file(path: &Path, part_bytes: u64) -> Result<Vec<PathBuf>> {
+    split_file_controlled(path, part_bytes, &CancelToken::new())
+}
+
+/// `split_file` with pause/cancel checkpoints in the copy loop.
+pub fn split_file_controlled(
+    path: &Path,
+    part_bytes: u64,
+    cancel: &CancelToken,
+) -> Result<Vec<PathBuf>> {
     let mut src = io::BufReader::with_capacity(COPY_BUFFER, File::open(path)?);
     let mut parts = Vec::new();
     let mut index = 1u32;
@@ -586,6 +779,7 @@ pub fn split_file(path: &Path, part_bytes: u64) -> Result<Vec<PathBuf>> {
         let mut out = io::BufWriter::with_capacity(COPY_BUFFER, File::create(&part_path)?);
         let mut written = 0u64;
         while written < part_bytes {
+            cancel.checkpoint()?;
             let want = ((part_bytes - written) as usize).min(COPY_BUFFER);
             let n = src.read(&mut buf[..want])?;
             if n == 0 {
@@ -666,23 +860,20 @@ fn compress_zip(
     output: &Path,
     options: &CompressOptions,
     reporter: &Reporter,
-    cancel: &CancelToken,
 ) -> Result<()> {
     let file = File::create(output)?;
     let buffered = io::BufWriter::with_capacity(COPY_BUFFER, file);
     let mut writer = zip::ZipWriter::new(buffered);
     let mut buf = vec![0u8; COPY_BUFFER];
     for item in items {
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
+        reporter.checkpoint()?;
         if item.is_dir {
             let opts = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
             writer.add_directory(format!("{}/", item.arc_name), opts)?;
             continue;
         }
         reporter.set_file(&item.arc_name);
-        let method = if should_store(&item.arc_name) {
+        let method = if should_store(&item.arc_name) || sample_should_store(item) {
             zip::CompressionMethod::Stored
         } else {
             zip::CompressionMethod::Deflated
@@ -701,9 +892,7 @@ fn compress_zip(
         writer.start_file(&item.arc_name, opts)?;
         let mut src = File::open(&item.source)?;
         loop {
-            if cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
+            reporter.checkpoint()?;
             let n = src.read(&mut buf)?;
             if n == 0 {
                 break;
@@ -722,7 +911,6 @@ fn compress_tar(
     output: &Path,
     options: &CompressOptions,
     reporter: &Reporter,
-    cancel: &CancelToken,
 ) -> Result<()> {
     let file = File::create(output)?;
     let buffered = io::BufWriter::with_capacity(COPY_BUFFER, file);
@@ -752,10 +940,17 @@ fn compress_tar(
         Format::TarZst => {
             let mut encoder = zstd::Encoder::new(buffered, options.level.zstd_level())?;
             // Multithreaded compression: the flagship speed feature.
+            // Cap workers: beyond ~8, job overhead eats the gain.
             let threads = std::thread::available_parallelism()
-                .map(|n| n.get() as u32)
+                .map(|n| (n.get() as u32).min(8))
                 .unwrap_or(4);
             let _ = encoder.multithread(threads);
+            if options.level == Level::Max {
+                // Long-distance matching + 128 MiB window: the real
+                // "ultra" size win on big files (uses more RAM).
+                let _ = encoder.window_log(27);
+                let _ = encoder.long_distance_matching(true);
+            }
             Sink::Zst(encoder)
         }
         Format::TarGz => Sink::Gz(flate2::write::GzEncoder::new(
@@ -766,9 +961,7 @@ fn compress_tar(
     };
     let mut builder = tar::Builder::new(sink);
     for item in items {
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
+        reporter.checkpoint()?;
         let mut header = tar::Header::new_gnu();
         let mtime = std::fs::metadata(&item.source)
             .and_then(|m| m.modified())
@@ -793,7 +986,6 @@ fn compress_tar(
             let reader = CountingReader {
                 inner: io::BufReader::with_capacity(COPY_BUFFER, src),
                 reporter,
-                cancel,
             };
             builder.append_data(&mut header, &item.arc_name, reader)?;
             reporter.file_done();
@@ -958,8 +1150,11 @@ pub fn extract(
     // removes files this extraction created.
     let mut created_files: Vec<PathBuf> = Vec::new();
     let mut created_dirs: Vec<PathBuf> = Vec::new();
+    // List once and hand it to extract_inner: for TAR formats listing
+    // decompresses the archive, so listing twice doubled that cost.
+    let listed = list_with_password(path, options.password.as_deref()).ok();
     if !options.overwrite {
-        if let Ok(info) = list_with_password(path, options.password.as_deref()) {
+        if let Some(info) = &listed {
             for entry in &info.entries {
                 if !entry_selected(&entry.name, &options.only) {
                     continue;
@@ -986,7 +1181,7 @@ pub fn extract(
         }
     }
     let dest_existed = dest_dir.exists();
-    let result = extract_inner(path, dest_dir, options, progress, cancel);
+    let result = extract_inner(path, dest_dir, options, progress, cancel, listed);
     if result.is_err() && !options.overwrite {
         for file in &created_files {
             let _ = std::fs::remove_file(file);
@@ -1009,13 +1204,17 @@ fn extract_inner(
     options: &ExtractOptions,
     progress: Option<ProgressFn>,
     cancel: &CancelToken,
+    listed: Option<ArchiveInfo>,
 ) -> Result<OpReport> {
     let started = Instant::now();
     let effective = effective_path(path)?;
     let path = effective.as_path();
     let format = detect_format(path)?;
     let archive_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let info = list_with_password(path, options.password.as_deref())?;
+    let info = match listed {
+        Some(info) => info,
+        None => list_with_password(path, options.password.as_deref())?,
+    };
     if info.encrypted
         && options
             .password
@@ -1058,7 +1257,7 @@ fn extract_inner(
         .iter()
         .filter(|e| !e.is_dir && entry_selected(&e.name, &options.only))
         .count() as u64;
-    let reporter = Reporter::new(total, file_count, progress);
+    let reporter = Reporter::new(total, file_count, progress, cancel);
     let mut skipped_links = 0u64;
     let mut extracted_files = 0u64;
 
@@ -1068,9 +1267,7 @@ fn extract_inner(
             let mut archive = zip::ZipArchive::new(file)?;
             let mut buf = vec![0u8; COPY_BUFFER];
             for i in 0..archive.len() {
-                if cancel.is_cancelled() {
-                    return Err(Error::Cancelled);
-                }
+                reporter.checkpoint()?;
                 let mut entry = match &options.password {
                     Some(pw) if !pw.is_empty() => archive
                         .by_index_decrypt(i, pw.as_bytes())
@@ -1097,9 +1294,7 @@ fn extract_inner(
                 }
                 let mut out = io::BufWriter::with_capacity(COPY_BUFFER, File::create(&dest)?);
                 loop {
-                    if cancel.is_cancelled() {
-                        return Err(Error::Cancelled);
-                    }
+                    reporter.checkpoint()?;
                     let n = entry.read(&mut buf)?;
                     if n == 0 {
                         break;
@@ -1116,16 +1311,14 @@ fn extract_inner(
             extracted_files = extra::extract_7z(path, dest_dir, options, &reporter, cancel)?;
         }
         Format::Rar => {
-            extracted_files = extra::extract_rar(path, dest_dir, options, &reporter, cancel)?;
+            extracted_files = extra::extract_rar(path, dest_dir, options, &reporter)?;
         }
         _ => {
             let reader = open_tar_reader(path, format)?;
             let mut archive = tar::Archive::new(reader);
             let mut buf = vec![0u8; COPY_BUFFER];
             for entry in archive.entries()? {
-                if cancel.is_cancelled() {
-                    return Err(Error::Cancelled);
-                }
+                reporter.checkpoint()?;
                 let mut entry = entry?;
                 let name = entry.path()?.to_string_lossy().replace('\\', "/");
                 if !entry_selected(&name, &options.only) {
@@ -1157,9 +1350,7 @@ fn extract_inner(
                 }
                 let mut out = io::BufWriter::with_capacity(COPY_BUFFER, File::create(&dest)?);
                 loop {
-                    if cancel.is_cancelled() {
-                        return Err(Error::Cancelled);
-                    }
+                    reporter.checkpoint()?;
                     let n = entry.read(&mut buf)?;
                     if n == 0 {
                         break;

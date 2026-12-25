@@ -6,7 +6,7 @@
 
 ### A fast, free, open-source archive manager for Windows, macOS and Linux.
 
-**ZIP · TAR.ZST · TAR.GZ — compress, extract, browse, verify.**
+**ZIP · TAR.ZST · TAR.GZ · 7Z — compress, extract, browse, verify.**
 No ads. No nagware. No “please buy” popups. MIT licensed, forever free.
 
 [![CI](https://github.com/engsiam/boltarc/actions/workflows/ci.yml/badge.svg)](https://github.com/engsiam/boltarc/actions/workflows/ci.yml)
@@ -19,6 +19,8 @@ No ads. No nagware. No “please buy” popups. MIT licensed, forever free.
 [Contribute](CONTRIBUTING.md)
 
 <img src="docs/demo.gif" width="860" alt="BoltArc demo: right-click, one click, ZIP created" />
+
+<img src="docs/progress-running.png" width="560" alt="BoltArc progress window: pause/resume, minimize, live speed and ETA" />
 
 <img src="docs/screenshot.png" width="860" alt="BoltArc compress view (light)" />
 
@@ -108,10 +110,13 @@ signature-verified updates in-app (About → Check for updates).
 
 ## Features
 
-- **Compress** files & folders (drag-and-drop) to ZIP, TAR.ZST or TAR.GZ
-  with Fast / Balanced / Max levels, live speed + ETA, and cancellation.
+- **Compress** files & folders (drag-and-drop) to ZIP, TAR.ZST, TAR.GZ
+  or **7Z (LZMA2)** with Fast / Balanced / Max levels, live speed +
+  ETA, **pause/resume**, and cancellation. Max is a true maximum:
+  zstd level 19 + long-distance matching, LZMA2 preset 9 with a
+  64 MiB dictionary — smallest size, much slower, more RAM.
 - **Extract** ZIP, TAR, TAR.GZ, TAR.ZST, **7z and RAR** with pre-flight
-  safety checks (extraction only for 7z/RAR).
+  safety checks (extraction only for RAR; RAR creation is proprietary).
 - **Password-protected ZIP (AES-256)**, **split archives**
   (`name.zip.001` parts, auto-join on open), and **search inside
   archives** — find which archive in a folder contains a file.
@@ -124,7 +129,8 @@ signature-verified updates in-app (About → Check for updates).
   (or TAR.ZST) in the BoltArc submenu creates the archive in the same
   folder immediately, WinRAR-style, **without opening the main
   window**: fast jobs end with a Windows toast, slower ones show a
-  small progress window (Cancel included) that closes itself.
+  draggable progress window (pause/resume, minimize, live
+  speed/ETA, Done state with Open folder) that auto-closes.
   Extract Here works the same way, with small password and
   replace/skip prompts when needed. Smart naming, never silently
   overwrites, partial files cleaned up on cancel.
@@ -153,7 +159,7 @@ signature-verified updates in-app (About → Check for updates).
 | TAR.ZST | ✅ | ✅ | Multithreaded zstd — fastest, smallest |
 | TAR.GZ | ✅ | ✅ | Classic gzip compatibility |
 | TAR | ✅ | ✅ | Uncompressed container |
-| 7Z | — | ✅ | Extraction only |
+| 7Z | ✅ | ✅ | LZMA2; Max = preset 9 + 64 MiB dictionary |
 | RAR | — | ✅ | RAR *creation* is proprietary and will never be implemented; extraction supported |
 
 ## Benchmarks (honest ones)
@@ -182,6 +188,29 @@ about 1/11th of ZIP Balanced's time** on this dataset, and ZIP / Fast
 producing a similar-sized archive. Extraction of the TAR.ZST archive took
 0.10 s and round-tripped byte-identical (`diff -r` clean).
 
+
+### v0.6.1 optimization + Max level (measured 25 Dec 2026, same container)
+
+Median of 3 runs, release CLI, before = v0.6.0 binary, after = v0.6.1.
+Disk IO on this container is slow (~35 MB/s), so big-file times are
+IO-bound; ratios are the honest part.
+
+| Case | Before | After | Size |
+| --- | ---: | ---: | ---: |
+| Incompressible ISO 256 MiB → ZIP Balanced | 12.05 s | **4.53 s** | 256.0 MiB both |
+| ISO with zero regions 512 MiB → ZIP Balanced | 23.09 s | 24.01 s | 448.3 MiB both |
+| Mixed folder ~56 MiB → TAR.ZST Balanced | 0.18 s | **0.14 s** | 24.7 MiB both |
+| Mixed folder → TAR.ZST **Max** (zstd 19 + long mode) | — | 15.06 s | **24.1 MiB** |
+| Mixed folder → 7Z Balanced (LZMA2 preset 5) | — | 22.82 s | 24.9 MiB |
+| Mixed folder → 7Z **Max** (preset 9, 64 MiB dict) | — | 48.16 s | **24.8 MiB** |
+| Mixed folder → ZIP Max (deflate 9) | — | 1.29 s | 27.3 MiB |
+
+Disk images are sample-tested: incompressible payloads (like a Windows
+ISO's WIM) are stored instead of deflated — ~2.7× faster above — while
+images with real compressible regions still deflate to the same size
+as before. Max level trades a lot of time for a few % smaller on this
+mostly-incompressible corpus; on text-heavy data the gap is larger.
+7Z is the slowest creator here — TAR.ZST remains the recommendation.
 
 Run the same test on your own files — the CLI has it built in:
 

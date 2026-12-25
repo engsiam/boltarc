@@ -46,15 +46,33 @@ struct AppState {
     /// Reply channel while the progress window shows a password or
     /// overwrite-collision prompt; the job thread blocks on it.
     instant_reply: Mutex<Option<std::sync::mpsc::Sender<(String, String)>>>,
+    /// Last instant intent, so the error dialog can offer Retry.
+    last_instant: Mutex<Option<LaunchIntent>>,
+    /// Bumped per instant job; stale window-show timers from a finished
+    /// job check it and never resurrect a closed progress window
+    /// (the "stuck at 100%" bug).
+    progress_generation: AtomicUsize,
+    /// Whether the progress window was actually shown for this job
+    /// (slow jobs get a Done state; fast jobs stay toast-only).
+    progress_shown: AtomicBool,
 }
 
 /// State shown in the small standalone progress window.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 struct InstantState {
-    /// "running" | "error" | "password" | "collision"
+    /// "running" | "done" | "error" | "password" | "collision"
     phase: String,
     title: String,
     detail: String,
+    /// Output file/folder path (shown while running and on Done).
+    output_path: String,
+    /// Final archive size / extracted bytes on Done.
+    final_bytes: u64,
+    /// Archive size as % of original (compress only).
+    ratio_percent: Option<f64>,
+    elapsed_ms: u64,
+    /// Instant jobs waiting behind this one.
+    queued: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -81,6 +99,7 @@ fn parse_format(s: &str) -> Result<Format, String> {
         "tar.zst" => Ok(Format::TarZst),
         "tar.gz" => Ok(Format::TarGz),
         "tar" => Ok(Format::Tar),
+        "7z" => Ok(Format::SevenZip),
         other => Err(format!("unknown format: {other}")),
     }
 }
@@ -116,6 +135,14 @@ fn begin_job(state: &State<AppState>) -> CancelToken {
 fn cancel_current(state: State<AppState>) {
     if let Some(token) = state.current_cancel.lock().unwrap().as_ref() {
         token.cancel();
+    }
+}
+
+/// Pause/resume the running job (instant progress window + main UI).
+#[tauri::command]
+fn set_paused(state: State<AppState>, paused: bool) {
+    if let Some(token) = state.current_cancel.lock().unwrap().as_ref() {
+        token.set_paused(paused);
     }
 }
 
@@ -623,13 +650,34 @@ fn maybe_exit(app: &AppHandle) {
 }
 
 fn set_instant_state(app: &AppHandle, phase: &str, title: &str, detail: &str) {
+    let app_state = app.state::<AppState>();
+    let prev = app_state.instant_state.lock().unwrap().clone();
+    let queued = app_state
+        .instant_active
+        .load(Ordering::SeqCst)
+        .saturating_sub(1);
     let state = InstantState {
         phase: phase.to_string(),
         title: title.to_string(),
         detail: detail.to_string(),
+        output_path: prev
+            .as_ref()
+            .map(|p| p.output_path.clone())
+            .unwrap_or_default(),
+        queued,
+        ..Default::default()
     };
-    *app.state::<AppState>().instant_state.lock().unwrap() = Some(state.clone());
+    *app_state.instant_state.lock().unwrap() = Some(state.clone());
     let _ = app.emit("boltarc://instant", state);
+}
+
+fn set_instant_output(app: &AppHandle, output_path: &str) {
+    let app_state = app.state::<AppState>();
+    if let Some(state) = app_state.instant_state.lock().unwrap().as_mut() {
+        state.output_path = output_path.to_string();
+        let state = state.clone();
+        let _ = app.emit("boltarc://instant", state);
+    }
 }
 
 /// Create the small progress window (hidden) if it does not exist yet.
@@ -645,7 +693,8 @@ fn ensure_progress_window(app: &AppHandle) {
         }
         let _ = WebviewWindowBuilder::new(&app2, "progress", WebviewUrl::App("index.html".into()))
             .title("BoltArc")
-            .inner_size(420.0, 190.0)
+            .inner_size(560.0, 368.0)
+            .min_inner_size(480.0, 320.0)
             .resizable(false)
             .decorations(false)
             .center()
@@ -658,6 +707,9 @@ fn ensure_progress_window(app: &AppHandle) {
 fn show_progress_window(app: &AppHandle) {
     ensure_progress_window(app);
     if let Some(window) = app.get_webview_window("progress") {
+        app.state::<AppState>()
+            .progress_shown
+            .store(true, Ordering::SeqCst);
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -709,6 +761,10 @@ fn file_name(path: &std::path::Path) -> String {
 struct InstantOutcome {
     toast_body: String,
     history: HistoryEntry,
+    output_path: String,
+    final_bytes: u64,
+    ratio_percent: Option<f64>,
+    elapsed_ms: u64,
 }
 
 /// Execute one instant job. Runs on a worker thread; the main window
@@ -717,6 +773,7 @@ struct InstantOutcome {
 fn run_instant(app: &AppHandle, intent: LaunchIntent) {
     let state = app.state::<AppState>();
     state.instant_active.fetch_add(1, Ordering::SeqCst);
+    *state.last_instant.lock().unwrap() = Some(intent.clone());
     let app = app.clone();
     std::thread::spawn(move || {
         // One instant job at a time; later ones queue behind it.
@@ -751,7 +808,18 @@ fn run_instant(app: &AppHandle, intent: LaunchIntent) {
             }
         };
 
+        let generation = app
+            .state::<AppState>()
+            .progress_generation
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        app.state::<AppState>()
+            .progress_shown
+            .store(false, Ordering::SeqCst);
         set_instant_state(&app, "running", &title, "");
+        if let InstantPlan::Compress { output, .. } = &plan {
+            set_instant_output(&app, &output.display().to_string());
+        }
         ensure_progress_window(&app);
 
         // Show the progress window only if the job is still running
@@ -762,7 +830,13 @@ fn run_instant(app: &AppHandle, intent: LaunchIntent) {
             let done = done.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(800));
-                if !done.load(Ordering::SeqCst) {
+                // Generation guard: a timer from a finished job must
+                // never resurrect the window (stuck-at-100% bug).
+                let current = app
+                    .state::<AppState>()
+                    .progress_generation
+                    .load(Ordering::SeqCst);
+                if !done.load(Ordering::SeqCst) && current == generation {
                     show_progress_window(&app);
                 }
             });
@@ -776,18 +850,59 @@ fn run_instant(app: &AppHandle, intent: LaunchIntent) {
 
         match result {
             Ok(outcome) => {
-                close_progress_window(&app);
                 let _ = push_history(&app, outcome.history);
-                // Let the main window (if open) refresh its history.
                 let _ = app.emit("boltarc://history", ());
-                toast(&app, &outcome.toast_body);
-                app.state::<AppState>()
-                    .instant_active
-                    .fetch_sub(1, Ordering::SeqCst);
-                // Give the toast a moment to register with Windows
-                // before an instant-only process exits.
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                maybe_exit(&app);
+                let shown = app
+                    .state::<AppState>()
+                    .progress_shown
+                    .load(Ordering::SeqCst);
+                if shown {
+                    // Slow job: Done state in the window (checkmark,
+                    // final size, Open folder). The frontend counts
+                    // down and calls instant_close; a 30 s failsafe
+                    // here guarantees it can never hang at 100%.
+                    let state = InstantState {
+                        phase: "done".to_string(),
+                        title: title.clone(),
+                        detail: outcome.toast_body.clone(),
+                        output_path: outcome.output_path.clone(),
+                        final_bytes: outcome.final_bytes,
+                        ratio_percent: outcome.ratio_percent,
+                        elapsed_ms: outcome.elapsed_ms,
+                        queued: app
+                            .state::<AppState>()
+                            .instant_active
+                            .load(Ordering::SeqCst)
+                            .saturating_sub(1),
+                    };
+                    *app.state::<AppState>().instant_state.lock().unwrap() =
+                        Some(state.clone());
+                    let _ = app.emit("boltarc://instant", state);
+                    show_progress_window(&app);
+                    let app2 = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(30));
+                        let st = app2.state::<AppState>();
+                        let still_done = st
+                            .instant_state
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .map(|s| s.phase == "done" && s.title == title)
+                            .unwrap_or(false);
+                        if still_done {
+                            instant_close(app2.clone());
+                        }
+                    });
+                } else {
+                    close_progress_window(&app);
+                    toast(&app, &outcome.toast_body);
+                    app.state::<AppState>()
+                        .instant_active
+                        .fetch_sub(1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    maybe_exit(&app);
+                }
             }
             Err(msg) if msg == "operation cancelled" => {
                 close_progress_window(&app);
@@ -855,6 +970,10 @@ fn execute_instant(
                 .map_err(|e| friendly_error(&e.to_string()))?;
             let name = file_name(output);
             Ok(InstantOutcome {
+                output_path: report.output_path.clone(),
+                final_bytes: report.bytes_out,
+                ratio_percent: report.ratio_percent,
+                elapsed_ms: report.elapsed_ms,
                 toast_body: format!("⚡ {name} created ({})", human_bytes(report.bytes_out)),
                 history: HistoryEntry {
                     kind: "compress".into(),
@@ -871,6 +990,7 @@ fn execute_instant(
             })
         }
         InstantPlan::Extract { to_folder } => {
+            let extract_started = std::time::Instant::now();
             let mut total_files = 0u64;
             let mut total_bytes = 0u64;
             let mut last_dest = String::new();
@@ -950,6 +1070,10 @@ fn execute_instant(
                 )
             };
             Ok(InstantOutcome {
+                output_path: last_dest.clone(),
+                final_bytes: total_bytes,
+                ratio_percent: None,
+                elapsed_ms: extract_started.elapsed().as_millis() as u64,
                 toast_body,
                 history: HistoryEntry {
                     kind: "extract".into(),
@@ -984,8 +1108,22 @@ fn instant_reply(app: AppHandle, kind: String, value: String) {
     }
 }
 
-/// Error dialog dismissed: close the progress window and release the
-/// instant job (exiting if this was an instant-only launch).
+/// Retry the last instant job from the error dialog.
+#[tauri::command]
+fn instant_retry(app: AppHandle) {
+    let intent = app.state::<AppState>().last_instant.lock().unwrap().clone();
+    if let Some(intent) = intent {
+        // Release the error slot, then run fresh (re-increments).
+        let state = app.state::<AppState>();
+        if state.instant_active.load(Ordering::SeqCst) > 0 {
+            state.instant_active.fetch_sub(1, Ordering::SeqCst);
+        }
+        run_instant(&app, intent);
+    }
+}
+
+/// Error/Done dialog dismissed: close the progress window and release
+/// the instant job (exiting if this was an instant-only launch).
 #[tauri::command]
 fn instant_close(app: AppHandle) {
     // During a password/collision prompt, Close cancels the job; the
@@ -1042,6 +1180,9 @@ pub fn run() {
             instant_lock: Mutex::new(()),
             instant_state: Mutex::new(None),
             instant_reply: Mutex::new(None),
+            last_instant: Mutex::new(None),
+            progress_generation: AtomicUsize::new(0),
+            progress_shown: AtomicBool::new(false),
         })
         .setup(move |app| {
             // Main window starts hidden (visible:false in config) so an
@@ -1075,6 +1216,7 @@ pub fn run() {
                             .as_ref()
                             .map(|s| s.phase.clone());
                         if phase.as_deref() == Some("error")
+                            || phase.as_deref() == Some("done")
                             || phase.as_deref() == Some("password")
                             || phase.as_deref() == Some("collision")
                         {
@@ -1102,6 +1244,8 @@ pub fn run() {
             open_folder,
             open_url,
             cancel_current,
+            set_paused,
+            instant_retry,
             get_history,
             record_history,
             clear_history,
